@@ -47,7 +47,6 @@ gui = [
     "debugpy",
     "pyqtgraph",
     "matplotlib",
-    "vtk",
 ]
 
 [project.scripts]
