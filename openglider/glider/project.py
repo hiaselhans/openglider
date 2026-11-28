@@ -145,6 +145,13 @@ class GliderProject:
         
         return data
 
+    def as_markdown_section(self, section: str) -> str | None:
+        tables = get_split_tables(self, section=section)
+        if not tables:
+            return None
+        table = tables[0]
+        return f"## {table.name}\n\n{table.get_markdown_table()}".rstrip("\r\n")
+
 
     def save(self, filename: str, keep_filename: bool=False) -> None:
         if filename.endswith(".ods"):

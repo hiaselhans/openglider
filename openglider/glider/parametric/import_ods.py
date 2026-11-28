@@ -18,6 +18,7 @@ from openglider.glider.parametric.config import ParametricGliderConfig, SewingAl
 from openglider.glider.parametric.shape import ParametricShape, LeparaglidingShape, LeparaglidingShapeParams
 from openglider.glider.parametric.table import GliderTables
 from openglider.glider.parametric.table.attachment_points import AttachmentPointTable, CellAttachmentPointTable
+from openglider.glider.parametric.table.base.table import ElementTable
 from openglider.glider.parametric.table.ballooning import BallooningTable, transpose_columns
 from openglider.glider.parametric.table.cell.ballooning import BallooningModifierTable
 from openglider.glider.parametric.table.cell.cuts import CutTable
@@ -293,6 +294,62 @@ def import_markdown_2d(cls: type[ParametricGlider], filename: str) -> Parametric
     table_dct: dict[str, Table] = {table.name: table for table in tables}
 
     return import_markdown_glider(cls, table_dct)
+
+
+def replace_markdown_tables(glider: ParametricGlider, tables: dict[str, Table]) -> ParametricGlider:
+    """Apply complete replacement tables to a copy of an existing glider."""
+    element_tables = {
+        name: type(table)
+        for name in GliderTables.__annotations__
+        if isinstance(table := getattr(glider.tables, name), ElementTable)
+    }
+    special_sections = {
+        "Parametric", "Airfoils", BallooningTable.table_name, CurveTable.table_name,
+        LineSetTable.table_name, ParametricGliderConfig.table_name, SewingAllowanceConfig.table_name,
+        TextureTable.table_name,
+    }
+    unsupported = tables.keys() - (element_tables.keys() | special_sections)
+    if unsupported:
+        raise ValueError(f"Sections cannot be replaced: {', '.join(sorted(unsupported))}")
+
+    candidate = glider.copy()
+    config_table = tables.get(ParametricGliderConfig.table_name)
+    if config_table is not None:
+        config = ParametricGliderConfig.read_table(config_table)
+        candidate.config = config
+        candidate.speed = config.speed
+        candidate.glide = config.glide
+        if isinstance(candidate.shape, (ParametricShape, LeparaglidingShape)):
+            candidate.shape.config = config
+        candidate.tables.lines.lower_attachment_points = config.get_lower_attachment_points()
+
+    if "Parametric" in tables:
+        cell_count = glider.shape.cell_no - 2 * glider.config.has_stabicell
+        geometry = get_geometry_parametric(tables["Parametric"], cell_count, candidate.config)
+        candidate.shape = geometry.shape
+        candidate.arc = geometry.arc
+        candidate.aoa = geometry.aoa
+        candidate.profile_merge_curve = geometry.profile_merge_curve
+        candidate.ballooning_merge_curve = geometry.ballooning_merge_curve
+    if "Airfoils" in tables:
+        candidate.profiles = _load_airfoils(tables["Airfoils"], candidate.config.version)
+    if BallooningTable.table_name in tables:
+        candidate.balloonings = BallooningTable(table=tables[BallooningTable.table_name]).get()
+    if CurveTable.table_name in tables:
+        candidate.tables.curves = CurveTable(tables[CurveTable.table_name], candidate.config.version)
+    if LineSetTable.table_name in tables:
+        candidate.tables.lines = LineSetTable(
+            table=tables[LineSetTable.table_name],
+            lower_attachment_points=candidate.tables.lines.lower_attachment_points,
+        )
+    if SewingAllowanceConfig.table_name in tables:
+        candidate.allowances = SewingAllowanceConfig.read_table(tables[SewingAllowanceConfig.table_name])
+    if TextureTable.table_name in tables:
+        candidate.texture = TextureTable.read_table(tables[TextureTable.table_name])
+
+    for name in element_tables.keys() & tables.keys():
+        setattr(candidate.tables, name, element_tables[name](tables[name]))
+    return candidate
 
 
 def import_markdown_glider(cls: type[ParametricGlider], tables: list[Table] | dict[str, Table]) -> ParametricGlider:

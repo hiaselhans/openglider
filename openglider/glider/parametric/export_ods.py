@@ -31,21 +31,33 @@ def export_ods_project(glider: GliderProject, filename: str) -> None:
     document.saveas(filename)
 
 
-def get_split_tables(project: GliderProject) -> list[Table]:
-    tables = []
-    tables.append(get_changelog_table(project))
-    tables.append(get_geom_sheet(project.glider))
-    tables.append(get_parametric_sheet(project.glider))
-    if project.glider.texture.has_texture():
-        tables.append(project.glider.texture.get_table())
-    tables.append(get_airfoil_sheet(project.glider))
-    tables.append(BallooningTable.from_list(project.glider.balloonings).table)
-    
-    tables += project.glider.tables.get_all_tables()
+def get_split_tables(project: GliderProject, section: str | None = None) -> list[Table]:
+    glider = project.glider
+    front_tables = {
+        "Changelog": lambda: get_changelog_table(project),
+        "geometry": lambda: get_geom_sheet(glider),
+        "Parametric": lambda: get_parametric_sheet(glider),
+        glider.texture.table_name: glider.texture.get_table,
+        "Airfoils": lambda: get_airfoil_sheet(glider),
+        BallooningTable.table_name: lambda: BallooningTable.from_list(glider.balloonings).table,
+    }
+    back_tables = {
+        glider.config.table_name: glider.config.get_table,
+        glider.allowances.table_name: glider.allowances.get_table,
+    }
 
-    tables.append(project.glider.config.get_table())
-    tables.append(project.glider.allowances.get_table())
+    if section is not None:
+        if section == glider.texture.table_name and not glider.texture.has_texture():
+            return []
+        build_table = front_tables.get(section) or back_tables.get(section)
+        return [build_table()] if build_table else glider.tables.get_all_tables(section=section)
 
+    tables = [
+        build_table() for name, build_table in front_tables.items()
+        if name != glider.texture.table_name or glider.texture.has_texture()
+    ]
+    tables.extend(glider.tables.get_all_tables())
+    tables.extend(build_table() for build_table in back_tables.values())
     return tables
 
 

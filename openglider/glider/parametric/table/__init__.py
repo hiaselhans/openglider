@@ -124,17 +124,16 @@ class GliderTables:
 
         return table
     
-    def get_all_tables(self) -> list[Table]:
+    def get_all_tables(self, section: str | None = None) -> list[Table]:
         tables: list[Table] = []
 
         for name in self.__annotations__.keys():
             parametric_table = getattr(self, name)
+            table_name = getattr(parametric_table, "table_name", None) or name
+            if section is not None and section != table_name:
+                continue
             table = parametric_table.table
-            if table_name := getattr(parametric_table, 'table_name', None):
-                table.name = table_name
-            else:
-                table.name = name
-            
+            table.name = table_name
             tables.append(table)
         
         return tables

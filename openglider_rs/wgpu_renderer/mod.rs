@@ -2,6 +2,7 @@ use bytemuck::{Pod, Zeroable};
 use nalgebra::{Matrix4, Orthographic3, Perspective3, Point3, Vector3};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
+use pyo3::types::PyBytes;
 use raw_window_handle::{
     AppKitDisplayHandle, AppKitWindowHandle, RawDisplayHandle, RawWindowHandle,
     WaylandDisplayHandle, WaylandWindowHandle, Win32WindowHandle, WindowsDisplayHandle,
@@ -369,7 +370,7 @@ impl MeshActor {
 
 struct RendererState {
     _instance: wgpu::Instance,
-    surface: wgpu::Surface<'static>,
+    surface: Option<wgpu::Surface<'static>>,
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
@@ -390,7 +391,7 @@ struct RendererState {
     height: u32,
     draw_edges: bool,
     boundary_only: bool,
-    _native: NativeHandles,
+    _native: Option<NativeHandles>,
 }
 
 impl RendererState {
@@ -457,9 +458,19 @@ impl RendererState {
         }
         .map_err(|error| PyRuntimeError::new_err(format!("failed to create wgpu surface: {error}")))?;
 
+        Self::with_target(instance, Some(surface), width, height, Some(native))
+    }
+
+    fn with_target(
+        instance: wgpu::Instance,
+        surface: Option<wgpu::Surface<'static>>,
+        width: u32,
+        height: u32,
+        native: Option<NativeHandles>,
+    ) -> PyResult<Self> {
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: Some(&surface),
+            compatible_surface: surface.as_ref(),
             force_fallback_adapter: false,
         }))
         .ok_or_else(|| PyRuntimeError::new_err("failed to acquire wgpu adapter"))?;
@@ -474,35 +485,31 @@ impl RendererState {
         ))
         .map_err(|error| PyRuntimeError::new_err(format!("failed to create wgpu device: {error}")))?;
 
-        let caps = surface.get_capabilities(&adapter);
-        let surface_format = caps
-            .formats
-            .iter()
-            .copied()
-            .find(|format| format.is_srgb())
-            .unwrap_or_else(|| caps.formats[0]);
-
-        let present_mode = caps
-            .present_modes
-            .iter()
-            .copied()
-            .find(|mode| *mode == wgpu::PresentMode::Fifo)
-            .unwrap_or(caps.present_modes[0]);
-
-        let alpha_mode = caps.alpha_modes[0];
-
         let mut config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format: surface_format,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
             width: width.max(1),
             height: height.max(1),
-            present_mode,
-            alpha_mode,
+            present_mode: wgpu::PresentMode::Fifo,
+            alpha_mode: wgpu::CompositeAlphaMode::Auto,
             view_formats: vec![],
             desired_maximum_frame_latency: 2,
         };
 
-        surface.configure(&device, &config);
+        if let Some(surface) = &surface {
+            let caps = surface.get_capabilities(&adapter);
+            config.format = caps
+                .formats
+                .iter()
+                .copied()
+                .find(|format| format.is_srgb())
+                .unwrap_or(caps.formats[0]);
+            if !caps.present_modes.contains(&config.present_mode) {
+                config.present_mode = caps.present_modes[0];
+            }
+            config.alpha_mode = caps.alpha_modes[0];
+            surface.configure(&device, &config);
+        }
 
         let uniform = CameraUniform {
             mvp: matrix_to_uniform(Matrix4::identity()),
@@ -799,9 +806,6 @@ impl RendererState {
 
         let depth = DepthResources::new(&device, config.width, config.height);
 
-        config.width = config.width.max(1);
-        config.height = config.height.max(1);
-
         let mut state = Self {
             _instance: instance,
             surface,
@@ -989,7 +993,9 @@ impl RendererState {
         self.config.height = height.max(1);
         self.width = width;
         self.height = height;
-        self.surface.configure(&self.device, &self.config);
+        if let Some(surface) = &self.surface {
+            surface.configure(&self.device, &self.config);
+        }
         self.depth = DepthResources::new(&self.device, self.config.width, self.config.height);
         self.update_camera();
     }
@@ -1122,10 +1128,11 @@ impl RendererState {
     }
 
     fn render(&mut self) -> PyResult<()> {
-        let frame = match self.surface.get_current_texture() {
+        let surface = self.surface.as_ref().expect("native renderer has a surface");
+        let frame = match surface.get_current_texture() {
             Ok(frame) => frame,
             Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
-                self.surface.configure(&self.device, &self.config);
+                surface.configure(&self.device, &self.config);
                 return Ok(());
             }
             Err(wgpu::SurfaceError::OutOfMemory) => {
@@ -1140,17 +1147,25 @@ impl RendererState {
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
 
-        let mut encoder =
-            self.device
-                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("openglider.wgpu.encoder"),
-                });
+        let mut encoder = self.create_encoder();
+        self.draw(&view, &mut encoder);
+        self.queue.submit(Some(encoder.finish()));
+        frame.present();
+        Ok(())
+    }
 
+    fn create_encoder(&self) -> wgpu::CommandEncoder {
+        self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("openglider.wgpu.encoder"),
+        })
+    }
+
+    fn draw(&self, view: &wgpu::TextureView, encoder: &mut wgpu::CommandEncoder) {
         {
             let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("openglider.wgpu.pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
+                    view,
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
@@ -1224,11 +1239,94 @@ impl RendererState {
                 }
             }
         }
-
-        self.queue.submit(Some(encoder.finish()));
-        frame.present();
-        Ok(())
     }
+
+    fn render_png(&self) -> PyResult<Vec<u8>> {
+        let width = self.config.width;
+        let height = self.config.height;
+        let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("openglider.preview.texture"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.config.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let row_bytes = width * 4;
+        let stride = row_bytes.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+            * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("openglider.preview.readback"),
+            size: u64::from(stride) * u64::from(height),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+
+        let mut encoder = self.create_encoder();
+        self.draw(&texture.create_view(&Default::default()), &mut encoder);
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::ImageCopyBuffer {
+                buffer: &readback,
+                layout: wgpu::ImageDataLayout {
+                    offset: 0,
+                    bytes_per_row: Some(stride),
+                    rows_per_image: Some(height),
+                },
+            },
+            size,
+        );
+        self.queue.submit(Some(encoder.finish()));
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let slice = readback.slice(..);
+        slice.map_async(wgpu::MapMode::Read, move |result| {
+            let _ = sender.send(result);
+        });
+        self.device.poll(wgpu::Maintain::Wait);
+        receiver
+            .recv()
+            .map_err(|error| PyRuntimeError::new_err(error.to_string()))?
+            .map_err(|error| PyRuntimeError::new_err(format!("failed to read preview pixels: {error}")))?;
+
+        let mapped = slice.get_mapped_range();
+        let pixels: Vec<u8> = mapped.chunks_exact(stride as usize)
+            .flat_map(|row| row[..row_bytes as usize].iter().copied())
+            .collect();
+        let mut png_bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut png_bytes, width, height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.write_header()
+            .and_then(|mut writer| writer.write_image_data(&pixels))
+            .map_err(|error| PyRuntimeError::new_err(format!("failed to encode preview PNG: {error}")))?;
+        Ok(png_bytes)
+    }
+}
+
+/// Render actors with the preview camera and pipelines into an offscreen PNG.
+#[pyfunction]
+fn render_preview_png<'py>(
+    py: Python<'py>,
+    actors: Vec<PyRef<'_, MeshActor>>,
+    width: u32,
+    height: u32,
+) -> PyResult<Bound<'py, PyBytes>> {
+    if !(1..=4096).contains(&width) || !(1..=4096).contains(&height) {
+        return Err(PyValueError::new_err("preview width and height must be between 1 and 4096 pixels"));
+    }
+
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
+    let mut state = RendererState::with_target(instance, None, width, height, None)?;
+    for actor in actors {
+        state.add_actor(&actor);
+    }
+    if state.fit_camera().is_none() {
+        return Err(PyValueError::new_err("preview scene contains no geometry"));
+    }
+    Ok(PyBytes::new(py, &state.render_png()?))
 }
 
 #[pyclass(module = "openglider.rs.wgpu", unsendable)]
@@ -1379,4 +1477,6 @@ pub(crate) mod wgpu_mod {
     use super::NativeWgpuRenderer;
     #[pymodule_export]
     use super::MeshActor;
+    #[pymodule_export]
+    use super::render_preview_png;
 }

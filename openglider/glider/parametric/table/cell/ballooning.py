@@ -12,8 +12,10 @@ logger = logging.getLogger(__name__)
 
 
 class BallooningRampDTO(DTO):
-    """
-    Ballooning Ramp surrounding all non-panel areas
+    """Ramp ballooning from zero at each entry opening to its usual value.
+
+    The ramp_distance is a fraction of the chord measured outward from each
+    edge of the opening into the adjacent canopy panel.
     """
     ramp_distance: Percentage
 

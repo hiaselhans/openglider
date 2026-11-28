@@ -192,14 +192,14 @@ class GliderActors:
 
         return openglider.rs.wgpu.MeshActor(mesh, draw_edges=False)
 
-    def add(self, view_3d: View3D, config: GliderViewConfig) -> None:
+    def get_visible_actors(self, config: GliderViewConfig) -> list[openglider.rs.wgpu.MeshActor]:
         texture_key = self._get_texture_scene_key(config)
 
         if self.glider_3d is None or config.needs_recalc(self.config):
             self.glider_3d = self.project.get_glider_3d().copy()
 
             if self.glider_3d is None:
-                return
+                return []
 
             self.glider_3d.profile_numpoints = config.profile_numpoints
             for rib in self.glider_3d.ribs:
@@ -230,10 +230,12 @@ class GliderActors:
                 self.actors["panels"] = self.get_panels_textured(config.numribs, config)
                 self._panel_texture_key = texture_key
 
-        for name in config.get_active_keys():
-            view_3d.show_actor(self.actors[name])
-
         self.config = config.copy()
+        return [self.actors[name] for name in config.get_active_keys()]
+
+    def add(self, view_3d: View3D, config: GliderViewConfig) -> None:
+        for actor in self.get_visible_actors(config):
+            view_3d.show_actor(actor)
 
     def remove(self, view_3d: View3D) -> None:
         if self.config is None:
