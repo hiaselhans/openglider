@@ -12,6 +12,7 @@ from openglider.airfoil.profile_3d import Profile3D
 import openglider.mesh as mesh
 from openglider.airfoil import get_x_value
 from openglider.materials import Material, cloth
+from openglider.utils import linspace
 from openglider.utils.cache import cached_function, hash_list
 from openglider.utils.dataclass import BaseModel, Field
 from openglider.vector.unit import Length, Percentage
@@ -208,11 +209,6 @@ class FlattenedPanel(BaseModel):
     x_distribution: list[float]
 
     def draw_straight_line(self, y: Percentage, start: Percentage, end: Percentage,) -> openglider.rs.vector.PolyLine2D | None:
-        if start > max(self.panel.cut_back.x_left, self.panel.cut_back.x_right):
-            return None
-        if end < min(self.panel.cut_front.x_left, self.panel.cut_front.x_right):
-            return None
-
         ik_min = self.cut_front.get_inner_index(y.si)
         ik_max = self.cut_back.get_inner_index(y.si)
 
@@ -599,16 +595,6 @@ class Panel(BaseModel):
         ik_front = self.cut_front.get_ik_values(cell, x_values=midribs, exact=True)
         ik_back = self.cut_back.get_ik_values(cell, x_values=midribs, exact=True)
 
-        allowance_front = -self.cut_front.seam_allowance
-        allowance_back = self.cut_back.seam_allowance
-
-        # cuts -> cut-line, index left, index right
-        cut_front = _cut_types[self.cut_front.cut_type](amount=allowance_front)
-        cut_back = _cut_types[self.cut_back.cut_type](amount=allowance_back)
-
-        inner_front = [(line, ik) for line, ik in zip(flattened.inner, ik_front)]
-        inner_back = [(line, ik) for line, ik in zip(flattened.inner, ik_back)]
-
         shape_3d_amount_front = [-x for x in self.cut_front.cut_3d_amount]
         shape_3d_amount_back = self.cut_back.cut_3d_amount
 
@@ -621,14 +607,45 @@ class Panel(BaseModel):
             dist = np.linspace(shape_3d_amount_back[0], shape_3d_amount_back[-1], len(shape_3d_amount_back))
             shape_3d_amount_back = list(dist)
 
+        return self._build_flattened(
+            cell, flattened, ik_front, ik_back,
+            (shape_3d_amount_front, shape_3d_amount_back),
+            (cell.rib1.seam_allowance, cell.rib2.seam_allowance), _cut_types,
+        )
+
+    def get_flattened_span(
+        self, cell: Cell, parent: FlattenedPanel, span: tuple[float, float],
+        allowances: tuple[Length, Length], midribs: int,
+        cut_types: dict[PANELCUT_TYPES, type[cuts.Cut]],
+    ) -> FlattenedPanel:
+        flattened = cell.get_flattened_cell(num_inner=midribs, span=span)
+        positions = linspace(*span, len(flattened.inner))
+        # Carry the parent panel's shaped seam positions into both adjoining pieces.
+        ik_front = [parent.cut_front.get_inner_index(y) for y in positions]
+        ik_back = [parent.cut_back.get_inner_index(y) for y in positions]
+        no_extra_shaping = [0.] * len(positions)
+        return self._build_flattened(
+            cell, flattened, ik_front, ik_back, (no_extra_shaping, no_extra_shaping),
+            allowances, cut_types,
+        )
+
+    def _build_flattened(
+        self, cell: Cell, flattened: FlattenedCell, ik_front: list[float], ik_back: list[float],
+        shaping: tuple[list[float], list[float]], allowances: tuple[Length, Length],
+        cut_types: dict[PANELCUT_TYPES, type[cuts.Cut]],
+    ) -> FlattenedPanel:
+        cut_front = cut_types[self.cut_front.cut_type](amount=-self.cut_front.seam_allowance)
+        cut_back = cut_types[self.cut_back.cut_type](amount=self.cut_back.seam_allowance)
+        inner_front = list(zip(flattened.inner, ik_front))
+        inner_back = list(zip(flattened.inner, ik_back))
         left = inner_front[0][0].get(inner_front[0][1], inner_back[0][1])
         right = inner_front[-1][0].get(inner_front[-1][1], inner_back[-1][1])
 
-        outer_left = left.offset(-cell.rib1.seam_allowance.si)
-        outer_right = right.offset(cell.rib2.seam_allowance.si)
+        outer_left = left.offset(-allowances[0].si)
+        outer_right = right.offset(allowances[1].si)
 
-        cut_front_result = cut_front.apply(inner_front, outer_left, outer_right, shape_3d_amount_front)
-        cut_back_result = cut_back.apply(inner_back, outer_left, outer_right, shape_3d_amount_back)
+        cut_front_result = cut_front.apply(inner_front, outer_left, outer_right, shaping[0])
+        cut_back_result = cut_back.apply(inner_back, outer_left, outer_right, shaping[1])
 
         panel_left: openglider.rs.vector.PolyLine2D | None = None
         if cut_front_result.index_left < cut_back_result.index_left:

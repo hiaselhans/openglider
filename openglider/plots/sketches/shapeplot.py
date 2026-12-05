@@ -41,6 +41,7 @@ class ShapePlotConfig:
     apply_zrot: bool = False
     scale_area: float | None = None
     scale_span: float | None = None
+    miniribs: bool = True
 
     def view_layers(self) -> dict[str, bool]:
         layers = {}
@@ -483,6 +484,30 @@ class ShapePlot:
                 part.add_line("marks", openglider.rs.vector.PolyLine2D(points_left + points_right[::-1] + points_left[:1]))
                 self.drawing.add_part(part)
 
+        return self
+
+    def draw_miniribs(self, left: bool = False) -> ShapePlot:
+        shape = self._get_shapes()[left]
+        part = self._new_part()
+
+        for cell_no in self._get_cell_range(left):
+            if cell_no >= len(self.glider_3d.cells):
+                break
+            cell = self.glider_3d.cells[cell_no]
+            for minirib in cell.miniribs:
+                try:
+                    _, (front, rear) = minirib.get_sewing_ranges(cell)
+                except ValueError as error:
+                    logger.debug("Skipping minirib in shape preview: %s", error)
+                    continue
+                span = cell_no + minirib.yvalue
+                part.add_line("miniribs", openglider.rs.vector.PolyLine2D([
+                    shape.get_point(span, front),
+                    shape.get_point(span, rear),
+                ]))
+
+        if "miniribs" in part.layers:
+            self.drawing.add_part(part)
         return self
 
     def draw_lines(self, left: bool=True, add_text: bool=False) -> ShapePlot:

@@ -49,15 +49,57 @@
   2: end  (Percentage)
   3: num_holes  (int)
   4: border  (Length | Percentage)
-  5: side_border  (Length | Percentage)
+  5: border_side  (Length | Percentage)
 
 - HOLEATP6
   1: start  (Percentage)
   2: end  (Percentage)
   3: num_holes  (int)
   4: border  (Length | Percentage)
-  5: side_border  (Length | Percentage)
+  5: border_side  (Length | Percentage)
   6: corner_size  (Percentage)
+
+- HOLEATP7
+  1: start  (Percentage)
+  2: end  (Percentage)
+  3: num_holes  (int)
+  4: border  (Length | Percentage)
+  5: border_side  (Length | Percentage)
+  6: border_diagonal  (Length | Percentage)
+  7: corner_size  (Percentage)
+
+- HOLEATP8
+  1: start  (Percentage)
+  2: end  (Percentage)
+  3: num_holes  (int)
+  4: border  (Length | Percentage)
+  5: border_side  (Length | Percentage)
+  6: border_diagonal  (Length | Percentage)
+  7: margin  (Length | Percentage)
+  8: corner_size  (Percentage)
+
+- HOLEATP9
+  1: start  (Percentage)
+  2: end  (Percentage)
+  3: num_holes  (int)
+  4: border  (Length | Percentage)
+  5: border_side  (Length | Percentage)
+  6: border_top  (Length | Percentage)
+  7: border_diagonal  (Length | Percentage)
+  8: margin  (Length | Percentage)
+  9: corner_size  (Percentage)
+
+- HOLEATP10
+  1: start  (Percentage)
+  2: end  (Percentage)
+  3: num_holes  (int)
+  4: border  (Length | Percentage)
+  5: border_side  (Length | Percentage)
+  6: border_top  (Length | Percentage)
+  7: border_diagonal  (Length | Percentage)
+  8: margin  (Length | Percentage)
+  9: corner_size  (Percentage)
+  10: top_triangle_factor  (Percentage)
 
 
 
@@ -80,6 +122,35 @@
   4: circle_radius  (Length)
   5: circle_amount  (Percentage)
 
+- RIGIDFOIL6
+  1: start  (Percentage)
+  2: end  (Percentage)
+  3: distance  (Length)
+  4: circle_radius  (Length)
+  5: circle_amount  (Percentage)
+  6: inner_allowance  (Length | NoneType)
+
+- RIGIDFOIL8
+  1: start  (Percentage)
+  2: end  (Percentage)
+  3: distance  (Length)
+  4: circle_radius  (Length)
+  5: circle_amount  (Percentage)
+  6: inner_allowance  (Length | NoneType)
+  7: material  (str)
+  8: diameter  (Length)
+
+- RIGIDFOIL9
+  1: start  (Percentage)
+  2: end  (Percentage)
+  3: distance  (Length)
+  4: circle_radius  (Length)
+  5: circle_amount  (Percentage)
+  6: inner_allowance  (Length | NoneType)
+  7: material  (str)
+  8: diameter  (Length)
+  9: tension  (Percentage)
+
 
 
 ### material_ribs
@@ -101,9 +172,27 @@
   1: continued_min_end  (Percentage)
   2: xrot  (Angle)
 
+- SkinRib3
+  1: continued_min_end  (Percentage)
+  2: xrot  (Angle)
+  3: height  (Percentage)
+
+- TrailingEdgeCut
+  1: length  (Length | Percentage)
+
+- RibOffset
+  1: x  (Length | Percentage)
+  2: y  (Length | Percentage)
+  3: z  (Length | Percentage)
+
+- RibRotation
+  1: x  (Angle | NoneType)
+  2: y  (Angle | NoneType)
+  3: z  (Angle | NoneType)
 
 
-### profiles
+
+### profile_modifiers
 
 - ProfileFactor
   * length: 1
@@ -125,10 +214,25 @@
   2: amount  (Percentage)
   3: start  (Percentage)
   4: end  (Percentage)
-  5: angle_front  (Angle)
-  6: angle_back  (Angle)
+  5: angle_front  (Percentage)
+  6: angle_back  (Percentage)
   7: rigidfoil_circle_radius  (Length)
   8: rigidfoil_circle_amount  (Length)
+
+- SharknoseWithWebbing
+  1: position  (Percentage)
+  2: amount  (Percentage)
+  3: start  (Percentage)
+  4: end  (Percentage)
+  5: angle_front  (Percentage)
+  6: angle_back  (Percentage)
+  7: rigidfoil_circle_radius  (Length)
+  8: rigidfoil_circle_amount  (Length)
+  9: straight_reinforcement_allowance  (Length)
+
+- ProfileModifier
+  1: thickness_factor  (float)
+  2: merge_factor  (float | NoneType)
 
 
 
@@ -142,6 +246,12 @@
   2: rib_pos  (Percentage)
   3: force  (float | Vector3D)
 
+- ATP4
+  1: name  (str)
+  2: rib_pos  (Percentage)
+  3: force  (float | Vector3D)
+  4: type_name  (str)
+
 - ATPPROTO
   1: name  (str)
   2: rib_pos  (Percentage)
@@ -154,6 +264,23 @@
   3: force  (float | Vector3D)
   4: protoloop_distance  (Percentage | Length)
   5: protoloops  (int)
+
+- ATPPROTO6
+  1: name  (str)
+  2: rib_pos  (Percentage)
+  3: force  (float | Vector3D)
+  4: protoloop_distance  (Percentage | Length)
+  5: protoloops  (int)
+  6: type_name  (str)
+
+- ATPSingleSkin
+  1: name  (str)
+  2: rib_pos  (Percentage)
+  3: force  (float | Vector3D)
+  4: angle_front  (Angle)
+  5: angle_back  (Angle)
+  6: width  (Length)
+  7: height  (Length)
 
 
 
@@ -189,9 +316,20 @@
   1: x (1)  (Percentage)
   2: x (2)  (Percentage)
 
+- CUT3DSIGMA
+  1: x (1)  (Percentage)
+  2: x (2)  (Percentage)
+  3: sigma  (float)
+
 - cut_3d
   1: x (1)  (Percentage)
   2: x (2)  (Percentage)
+
+- CUT_ROUND
+  1: x (1)  (Percentage)
+  2: x (2)  (Percentage)
+  3: center  (Percentage)
+  4: amount  (Length)
 
 - singleskin
   1: x (1)  (Percentage)
@@ -199,7 +337,7 @@
 
 
 
-### ballooning_factors
+### ballooning_modifiers
 
 - BallooningFactor
   * length: 1
@@ -208,8 +346,13 @@
   * length: 1
   * attributes: merge_factor: Any
 - BallooningRamp
-  * length: 1
-  * attributes: ballooning_ramp: Any
+  1: ramp_distance  (Percentage)
+
+- BallooningModifier
+  1: ballooning_reference  ('local' | 'cell')
+  2: merge_factor  (float | NoneType)
+  3: ballooning_factor  (float | NoneType)
+
 
 
 ### diagonals
@@ -231,6 +374,29 @@
   6: height (2)  (Percentage)
   7: material_code  (str)
 
+- DiagonalWithHoles
+  1: position (1)  (Percentage)
+  2: position (2)  (Percentage)
+  3: width (1)  (Percentage | Length)
+  4: width (2)  (Percentage | Length)
+  5: height (1)  (Percentage)
+  6: height (2)  (Percentage)
+  7: material_code  (str)
+  8: num_folds  (int)
+  9: num_holes  (int)
+  10: hole_border_side  (float)
+  11: hole_border_front_back  (float)
+
+- FingerDiagonal
+  1: lower_position  (Percentage)
+  2: lower_width  (Percentage | Length)
+  3: upper_start  (Percentage)
+  4: upper_end  (Percentage)
+  5: fingers  (int)
+  6: direction_up  (bool)
+  7: material_code  (str)
+  8: curve_factor  (Percentage)
+
 
 
 ### straps
@@ -246,9 +412,23 @@
   3: width  (Percentage | Length)
   4: num_folds  (int)
 
+- STRAP4
+  1: position (1)  (Percentage)
+  2: position (2)  (Percentage)
+  3: width  (Percentage | Length)
+  4: num_folds  (int)
+  5: material_code  (str)
+
 - VEKTLAENGE
   1: position (1)  (Percentage)
   2: position (2)  (Percentage)
+
+- CurvedStrap
+  1: position (1)  (Percentage)
+  2: position (2)  (Percentage)
+  3: width  (Percentage | Length)
+  4: curve_factor  (Percentage)
+  5: material_code  (str)
 
 
 
@@ -257,6 +437,12 @@
 - RIGIDFOIL
   * length: 3
   * attributes: x_start: Any, x_end: Any, y: Any
+- ENTRYSTRAP
+  1: position  (Percentage)
+  2: opening_index  (int)
+  3: material  (str)
+  4: extra_material  (Length)
+
 
 
 ### material_cells
@@ -271,6 +457,27 @@
 - MINIRIB
   1: y_value  (Percentage)
   2: front_cut  (Percentage)
+  3: back_cut  (Percentage)
+  4: trailing_edge_cut  (Length)
+  5: material_code  (str)
+
+- MINIRIB6
+  1: y_value  (Percentage)
+  2: front_cut  (Percentage)
+  3: back_cut  (Percentage)
+  4: trailing_edge_cut  (Length)
+  5: material_code  (str)
+  6: hole_num  (int)
+
+- MINIRIB8
+  1: y_value  (Percentage)
+  2: front_cut  (Percentage)
+  3: back_cut  (Percentage)
+  4: trailing_edge_cut  (Length)
+  5: material_code  (str)
+  6: hole_num  (int)
+  7: split_panel  (bool) - Use 1 to split panels or 0 to add a line mark.
+  8: seam_allowance  (Length) - Allowance on the minirib and on both new panel edges when splitting is enabled. Enter a length such as 8mm.
 
 
 

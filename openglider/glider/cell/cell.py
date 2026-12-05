@@ -198,25 +198,26 @@ class Cell(BaseModel):
         # TODO: test / fix
         child_cells: list[BasicCell] = []
         
-        for child_no in range(len(self.rib_profiles_3d)-1):
-            leftrib = self.rib_profiles_3d[child_no]
-            rightrib = self.rib_profiles_3d[child_no+1]
+        stations = self._minirib_stations
+        profiles = self.rib_profiles_3d
+        ordered_profiles = [profiles[0], *(profiles[index] for _, index in stations), profiles[-1]]
+        for child_no, (left, right) in enumerate(zip(ordered_profiles, ordered_profiles[1:])):
             child_cells.append(BasicCell(
-                prof1=leftrib,
-                prof2=rightrib,
+                prof1=left,
+                prof2=right,
                 ballooning_phi=[],
                 name=f"{self.name}_{child_no}"
             ))
-        
-        if not self.miniribs:
+
+        if not stations:
             return child_cells
-        
+
         ballooning_angles = self.basic_cell.ballooning_phi
 
         for index, xvalue in enumerate(self.x_values):
             phi_values = [0.]
-            for midrib in self.miniribs:
-                phi = ballooning_angles[index] + math.asin((2 * midrib.yvalue - 1) * math.sin(ballooning_angles[index]))
+            for y, _ in stations:
+                phi = ballooning_angles[index] + math.asin((2 * y - 1) * math.sin(ballooning_angles[index]))
                 phi_values.append(phi)
             phi_values.append(2*ballooning_angles[index])
 
@@ -256,9 +257,17 @@ class Cell(BaseModel):
     def ribs(self) -> list[Rib]:
         return [self.rib1, self.rib2]
 
+    @cached_property("miniribs")
+    def _minirib_stations(self) -> list[tuple[float, int]]:
+        stations: dict[float, int] = {}
+        for profile_index, minirib in enumerate(self.miniribs, start=1):
+            if 0 < minirib.yvalue < 1:
+                stations.setdefault(minirib.yvalue, profile_index)
+        return sorted(stations.items())
+
     @property
     def _yvalues(self) -> list[float]:
-        return [0.] + [mrib.yvalue for mrib in self.miniribs] + [1.]
+        return [0., *(y for y, _ in self._minirib_stations), 1.]
 
     @property
     def x_values(self) -> list[float]:
@@ -421,6 +430,9 @@ class Cell(BaseModel):
         for strap in self.straps:
             strap.mirror()
 
+        for minirib in self.miniribs:
+            minirib.yvalue = 1 - minirib.yvalue
+
         cuts: list[PanelCut] = []
         for panel in self.panels:
             if panel.cut_front not in cuts:
@@ -497,9 +509,12 @@ class Cell(BaseModel):
         return Mesh.from_indexed(nodes, {"hull": quads})
 
     @cached_function("self")
-    def get_flattened_cell(self, numribs: int=50, num_inner: int | None=None) -> FlattenedCell:
-        if self.flatten_from_midribs:
-            midribs = self.get_midribs(numribs)
+    def get_flattened_cell(
+        self, numribs: int = 50, num_inner: int | None = None,
+        span: tuple[float, float] = (0., 1.),
+    ) -> FlattenedCell:
+        if self.flatten_from_midribs or span != (0., 1.):
+            midribs = [self.midrib(y) for y in linspace(*span, numribs)]
             inner, ballooned = openglider.rs.flatten_midribs(
                 [rib.curve for rib in midribs],
                 num_inner=num_inner,

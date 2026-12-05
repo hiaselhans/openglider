@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 import openglider.rs
 import logging
-from openglider.airfoil import Profile2D
+from openglider.airfoil import Profile2D, get_x_value
 
 from openglider.airfoil import Profile3D
 from openglider.utils.dataclass import dataclass, Field
@@ -12,7 +12,7 @@ from openglider.vector.unit import Length, Percentage
 from openglider.glider.rib.crossports import polygon
 
 if TYPE_CHECKING:
-    from openglider.glider.cell import Cell
+    from openglider.glider.cell import Cell, FlattenedCell
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +32,7 @@ class MiniRib:
     hole_border_side : Length | Percentage = Length("2cm")
     hole_border_panel: Length | Percentage = Length("2cm")
     hole_curve_factor: float = 0.5
+    split_panel: bool = False
 
 
     class Config:
@@ -95,7 +96,8 @@ class MiniRib:
 
     def get_profile_3d(self, cell: Cell) -> Profile3D:
 
-        return cell.rib_profiles_3d[self.mrib_num+1]  
+        index = next(index for index, minirib in enumerate(cell.miniribs) if minirib is self)
+        return cell.rib_profiles_3d[index + 1]
     
     def convert_to_chordlength(self, value: Percentage | Length, cell:Cell) -> Length:
         if isinstance(value, Length):
@@ -103,43 +105,33 @@ class MiniRib:
         
         return Length(value.si*self.rib_chord(cell))
 
-    def _get_lengths(self, cell: Cell) -> tuple[float, float]:
-        flattened_cell = cell.get_flattened_cell()
-        left, right = flattened_cell.ballooned
-        line = left.mix(right, self.yvalue)
+    def get_sewing_ranges(self, cell: Cell) -> tuple[tuple[float, float], tuple[float, float]]:
+        back_cut = 1. if self.back_cut is None else self.back_cut
+        back_cut -= self.convert_to_percentage(self.trailing_edge_cut, cell).si
+        if not 0 <= self.front_cut < back_cut <= 1:
+            raise ValueError(f"{self.name}: invalid sewing range {self.front_cut:g} to {back_cut:g}")
+        return (-back_cut, -self.front_cut), (self.front_cut, back_cut)
 
-        if self.back_cut is None:
-            back_cut = 1.
-        else:
-            back_cut = self.back_cut
+    def _get_sewing_edges(
+        self, cell: Cell, contour: openglider.rs.vector.PolyLine2D,
+    ) -> tuple[openglider.rs.vector.PolyLine2D, openglider.rs.vector.PolyLine2D]:
+        upper, lower = self.get_sewing_ranges(cell)
+        x_values = cell.x_values
+        return (
+            contour.get(get_x_value(x_values, upper[0]), get_x_value(x_values, upper[1])),
+            contour.get(get_x_value(x_values, lower[0]), get_x_value(x_values, lower[1])),
+        )
 
-        ik_front_bot = (cell.rib1.profile_2d(self.front_cut) + cell.rib2.profile_2d(self.front_cut))/2
-        ik_back_bot = (cell.rib1.profile_2d(back_cut) + cell.rib2.profile_2d(back_cut))/2
-
-
-        ik_back_top = (cell.rib1.profile_2d(-self.front_cut) + cell.rib2.profile_2d(-self.front_cut))/2
-        ik_front_top = (cell.rib1.profile_2d(-back_cut) + cell.rib2.profile_2d(-back_cut))/2
-
-        return line.get(ik_front_top, ik_back_top).get_length(), line.get(ik_front_bot, ik_back_bot).get_length()
+    def _get_lengths(
+        self, cell: Cell, flattened_cell: FlattenedCell | None = None,
+    ) -> tuple[float, float]:
+        flattened_cell = flattened_cell or cell.get_flattened_cell()
+        line = flattened_cell.at_position(Percentage(self.yvalue))
+        upper, lower = self._get_sewing_edges(cell, line)
+        return upper.get_length(), lower.get_length()
 
     def get_nodes(self, cell: Cell) -> tuple[openglider.rs.vector.PolyLine2D, openglider.rs.vector.PolyLine2D]:
-        profile_3d = self.get_profile_3d(cell)
-        profile_2d = profile_3d.flatten()
-        contour = profile_2d.curve
-
-        cutback = self.convert_to_chordlength(self.trailing_edge_cut, cell).si
-
-        assert self.back_cut is not None, "back_cut must be set to get nodes"
-
-        start_bottom = profile_2d.get_ik(self.front_cut*profile_2d.curve.nodes[0][0])
-        end_bottom = profile_2d.get_ik(self.back_cut*profile_2d.curve.nodes[0][0]-cutback)
-        start_top = profile_2d.get_ik(-self.front_cut*profile_2d.curve.nodes[0][0])
-        end_top = profile_2d.get_ik(-self.back_cut*profile_2d.curve.nodes[0][0]+cutback)
-
-        nodes_top = contour.get(end_top, start_top)
-        nodes_bottom = contour.get(start_bottom, end_bottom)
-
-        return nodes_top, nodes_bottom
+        return self._get_sewing_edges(cell, self.get_flattened(cell))
 
     def rename_parts(self) -> None:
         # TODO Niki
@@ -211,10 +203,13 @@ class MiniRib:
         return minirib_mesh
     
 
-    def get_holes(self, cell: Cell, num_points: int=140) -> tuple[list[openglider.rs.vector.PolyLine2D], list[openglider.rs.vector.Vector2D]]:
+    def get_holes(
+        self, cell: Cell, num_points: int = 140, *,
+        sewing_edges: tuple[openglider.rs.vector.PolyLine2D, openglider.rs.vector.PolyLine2D] | None = None,
+    ) -> tuple[list[openglider.rs.vector.PolyLine2D], list[openglider.rs.vector.Vector2D]]:
         if self.hole_num < 1:
             return [], []
-        nodes_top, nodes_bottom = self.get_nodes(cell)
+        nodes_top, nodes_bottom = sewing_edges or self.get_nodes(cell)
 
         # add border on top / bottom
         offset = self.convert_to_chordlength(self.hole_border_panel, cell)
@@ -247,11 +242,6 @@ class MiniRib:
 
         holes = []
         centers = []
-
-        end = self.back_cut if self.back_cut is not None else 1.
-        
-        if self.trailing_edge_cut is not None:
-            end -= to_percentage(self.trailing_edge_cut).si
 
         border_holes = to_percentage(self.hole_border_side).si
 

@@ -69,11 +69,12 @@ class GliderTables:
     @classmethod
     def describe(cls) -> str:
         text = "# glider tables\n\n"
+        table_classes = get_type_hints(cls)
         for table_type in TableType:
             text += f"## {table_type.value}\n\n"
 
-            for name, _cls in cls.__annotations__.items():
-                if issubclass(_cls, ElementTable) and _cls.table_type == table_type:
+            for name, _cls in table_classes.items():
+                if isinstance(_cls, type) and issubclass(_cls, ElementTable) and _cls.table_type == table_type:
                     text += f"### {name}\n\n"
 
                     for keyword_name, keyword in _cls.keywords.items():
@@ -142,6 +143,6 @@ class GliderTables:
 if __name__ == "__main__":
     import pathlib
     filename = pathlib.Path(__file__).absolute().parent / "Readme.md"
-    with open(filename, "w") as outfile:
-        print("writing readme")
-        outfile.write(GliderTables.describe())
+    readme = GliderTables.describe()
+    print("writing readme")
+    filename.write_text(readme, encoding="utf-8")

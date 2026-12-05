@@ -124,7 +124,11 @@ class DTO(BaseModel, Generic[ReturnType], abc.ABC):
     def describe_text(cls) -> str:
         result = ""
         for index, (field_name, field_type) in enumerate(cls.describe()):
-            result += f" {index+1: 2d}: {field_name}  ({field_type})\n"
+            description = cls.model_fields[field_name.partition(" (")[0]].description
+            result += f" {index+1: 2d}: {field_name}  ({field_type})"
+            if description:
+                result += f" - {description}"
+            result += "\n"
 
         return result
 

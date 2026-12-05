@@ -204,6 +204,11 @@ class _BaseLayoutGraphics(QtWidgets.QGraphicsObject):
             p.setPen(pen)
             p.setBrush(brush)
 
+        for color_code, polygons in self.polygons.items():
+            setup_brush(color_code)
+            for polygon in polygons:
+                p.drawPolygon(polygon)
+
         for color_code, points in self.points.items():
             setup_brush(color_code)
             for point in points:
@@ -217,11 +222,6 @@ class _BaseLayoutGraphics(QtWidgets.QGraphicsObject):
             for line in lines:
                 p.drawLine(line[0], line[1])
         
-        for color_code, polygons in self.polygons.items():
-            setup_brush(color_code)
-            for polygon in polygons:
-                p.drawPolygon(polygon)
-
         for text_value, anchor, angle_deg, color_code, font_size, font_family in self.texts:
             if self.color:
                 setup_brush(self.color)

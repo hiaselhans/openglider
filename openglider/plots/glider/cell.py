@@ -18,11 +18,13 @@ from openglider.plots.glider.layer_styles import add_line, add_lines, initialize
 from openglider.plots.glider.minirib import MiniRibPlot
 from openglider.plots.usage_stats import MaterialUsage
 from openglider.utils.config import Config
+from openglider.vector.mapping import Mapping
 from openglider.vector.text import Text
 from openglider.vector.unit import Length, Percentage
 
 if TYPE_CHECKING:
     from openglider.glider.cell import Cell
+    from openglider.glider.rib import MiniRib
 
 logger = logging.getLogger(__name__)
 class PanelPlot:
@@ -39,6 +41,8 @@ class PanelPlot:
         self.panel = panel
         self.cell = cell
         self.config = self.DefaultConf(config)
+        self.span = (0., 1.)
+        self.name = panel.name
 
         self._flattened_cell = flattened_cell.copy()
 
@@ -59,7 +63,7 @@ class PanelPlot:
     ) -> drawing.Part:
         assert self.flattened_panel is not None, "Call prepare() before flatten()"
         self.plotpart = initialize_part_layer_strokes(
-            drawing.Part(material_code=str(self.panel.material), name=self.panel.name)
+            drawing.Part(material_code=str(self.panel.material), name=self.name)
         )
 
         if self.config.debug:
@@ -159,7 +163,7 @@ class PanelPlot:
         plotpart: drawing.Part,
         is_right: bool
         ) -> None:
-        if mark is None:
+        if mark is None or self.span[is_right] != float(is_right):
             return
 
         if is_right:
@@ -191,14 +195,18 @@ class PanelPlot:
         return plotpart.rotate(-angle, radians=True, center=None)
 
     def _insert_text(self, plotpart: drawing.Part) -> None:
-        text = self.panel.name
-
-        if self.config.layout_seperate_panels and not self.panel.is_lower():
+        text = self.name
+        use_back = self.config.layout_seperate_panels and not self.panel.is_lower()
+        if self.span != (0., 1.):
+            curve = self.back_curve if use_back else self.front_curve.reverse()
+        elif use_back:
             curve = self.panel.cut_back.get_curve_2d(self.cell, self.config.midribs, exact=True)
         else:
             curve = self.panel.cut_front.get_curve_2d(self.cell, self.config.midribs, exact=True).reverse()
 
         letter_width = Length("8mm")
+        if self.span != (0., 1.) and text:
+            letter_width = Length(min(letter_width.si, 0.7 * curve.get_length() / len(text)))
         text_width = letter_width.si * len(text)
         ik_p1 = curve.walk(0, curve.get_length()*0.15)
 
@@ -292,13 +300,13 @@ class PanelPlot:
             for position in positions:
                 self.insert_mark(self.config.marks_attachment_point, position, plotpart, is_right)
 
-        if insert_left:
+        if insert_left and self.span[0] == 0.:
             for attachment_point in self.cell.rib1.attachment_points:
                 # left side
                 positions = attachment_point.get_x_values(self.cell.rib1)
                 insert_side_mark(attachment_point.name, positions, False)
 
-        if insert_right:
+        if insert_right and self.span[1] == 1.:
             for attachment_point in self.cell.rib2.attachment_points:
                 # left side
                 positions = attachment_point.get_x_values(self.cell.rib2)
@@ -306,14 +314,18 @@ class PanelPlot:
         
         for cell_attachment_point in self.cell.attachment_points:
 
-            cell_pos = cell_attachment_point.cell_pos
+            global_pos = cell_attachment_point.cell_pos
+            start, end = self.span
+            if not start <= global_pos <= end:
+                continue
+            cell_pos = (global_pos - start) / (end - start)
 
             cut_f_l = self.panel.cut_front.x_left
             cut_f_r = self.panel.cut_front.x_right
             cut_b_l = self.panel.cut_back.x_left
             cut_b_r = self.panel.cut_back.x_right
-            cut_f = cut_f_l + cell_pos * (cut_f_r - cut_f_l)
-            cut_b = cut_b_l + cell_pos * (cut_b_r - cut_b_l)
+            cut_f = cut_f_l + global_pos * (cut_f_r - cut_f_l)
+            cut_b = cut_b_l + global_pos * (cut_b_r - cut_b_l)
 
             positions = [cell_attachment_point.rib_pos.si]
             
@@ -329,7 +341,7 @@ class PanelPlot:
                     else:
                         p2 = p1 - d
                         
-                    if cell_pos in (1, 0):
+                    if global_pos in (1, 0):
                         x1, x2 = self.get_p1_p2(rib_pos, bool(cell_pos))
                         for layer_name, mark in self.config.marks_attachment_point(x1, x2).items():
                             add_lines(plotpart, layer_name, mark)
@@ -389,28 +401,11 @@ class PanelPlot:
             ) -> openglider.rs.vector.PolyLine2D | None:
         assert self.flattened_panel is not None, "Call prepare() before draw_straight_line()"
 
-        if start > max(self.panel.cut_back.x_left, self.panel.cut_back.x_right):
+        left, right = self.span
+        if not left <= y <= right:
             return None
-        if end < min(self.panel.cut_front.x_left, self.panel.cut_front.x_right):
-            return None
-
-        flattened_cell = self.cell.get_flattened_cell()
-
-        ik_min = self.flattened_panel.cut_front.get_inner_index(y)
-        ik_max = self.flattened_panel.cut_back.get_inner_index(y)
-
-        line = flattened_cell.at_position(Percentage(y))
-
-        ik_front = self.cell.rib1.profile_2d(start)
-        ik_back = self.cell.rib1.profile_2d(end)
-        
-        ik_front = max(ik_front, ik_min)
-        ik_back = min(ik_back, ik_max)
-
-        if ik_front < ik_back:
-            return line.get(ik_front, ik_back)
-        
-        return None
+        local_y = Percentage((y - left) / (right - left))
+        return self.flattened_panel.draw_straight_line(local_y, Percentage(start), Percentage(end))
 
     def get_area_point(self, x: float, y: float) -> openglider.rs.vector.Vector2D | None:
         assert self.flattened_panel is not None, "Call prepare() before draw_point()"
@@ -452,27 +447,56 @@ class PanelPlot:
                 result.append(p)
         return openglider.rs.vector.PolyLine2D(result) if result else None
     
-    def _insert_miniribs(self, plotpart: drawing.Part) -> list[tuple[float, float]]:
-        result: list[tuple[float, float]] = []
+    def get_minirib_lines(
+        self, minirib: MiniRib,
+    ) -> tuple[openglider.rs.vector.PolyLine2D | None, openglider.rs.vector.PolyLine2D | None]:
+        upper, lower = minirib.get_sewing_ranges(self.cell)
+        return (
+            self.get_straight_line(minirib.yvalue, *upper),
+            self.get_straight_line(minirib.yvalue, *lower),
+        )
+
+    def _insert_miniribs(self, plotpart: drawing.Part) -> None:
         for minirib in self.cell.miniribs:
-
-            back_cut = minirib.back_cut or 1.
-            line1 = self.get_straight_line(minirib.yvalue, -back_cut, -minirib.front_cut)
-            line2 = self.get_straight_line(minirib.yvalue, minirib.front_cut, back_cut)
-
-            result.append((
-                line1.get_length() if line1 is not None else 0.,
-                line2.get_length() if line2 is not None else 0.
-            ))
-
-            for line in (line1, line2):
+            for line in self.get_minirib_lines(minirib):
                 if line is not None:
                     plotpart.add_line("marks", line)
+                    for endpoint in (line.nodes[0], line.nodes[-1]):
+                        plotpart.add_line("L0", openglider.rs.vector.PolyLine2D([endpoint]))
 
-                    # laser dots
-                    plotpart.add_line("L0", openglider.rs.vector.PolyLine2D([line.get(0)]))
-                    plotpart.add_line("L0", openglider.rs.vector.PolyLine2D([line.get(len(line)-1)]))
 
+    def project_span_marks(
+        self, parent: FlattenedPanel, marks: dict[str, list[openglider.rs.vector.PolyLine2D]],
+    ) -> dict[str, list[openglider.rs.vector.PolyLine2D]]:
+        source = [parent.flattened_cell.at_position(Percentage(y)) for y in self.span]
+        target = list(self.ballooned)
+        for side, rib in enumerate(self.cell.ribs):
+            allowance = rib.seam_allowance.si
+            if self.span[side] == side and allowance > 0:
+                index = 0 if side == 0 else len(source)
+                source.insert(index, parent.flattened_cell.ballooned[side].offset(
+                    allowance if side else -allowance, simple=True,
+                ))
+                target.insert(index, self.outer_orig[side])
+        mapping = Mapping(source)
+        outline = source[0] + source[-1].reverse()
+        result: dict[str, list[openglider.rs.vector.PolyLine2D]] = {}
+        for layer, lines in marks.items():
+            projected = result.setdefault(layer, [])
+            for line in lines:
+                for segment in line.clip(outline) if len(line) > 1 else [line]:
+                    nodes = []
+                    for point in segment.nodes:
+                        try:
+                            chord_index, row = mapping.get_iks(point)
+                        except ValueError:
+                            continue
+                        index = min(int(row), len(target) - 2)
+                        left_point = target[index].get(chord_index)
+                        right_point = target[index + 1].get(chord_index)
+                        nodes.append(left_point + (right_point - left_point) * (row - index))
+                    if len(nodes) >= min(2, len(segment)):
+                        projected.append(openglider.rs.vector.PolyLine2D(nodes))
         return result
 
 
@@ -519,16 +543,56 @@ class CellPlotMaker:
             panel: self.PanelPlot(panel, self.cell, flattened_cell, config=self.config)
             for panel in self.cell.panels
         }
-        for panel_plot in self.panel_plots.values():
-            panel_plot.prepare()
-    
+        self.split_panel_plots: dict[Panel, list[PanelPlot]] = {}
+        for panel, plot in self.panel_plots.items():
+            plot.prepare()
+            pieces = self._split_panel(plot)
+            if pieces:
+                self.split_panel_plots[panel] = pieces
+
+    def _split_panel(self, plot: PanelPlot) -> list[PanelPlot]:
+        seams: dict[float, Length] = {}
+        for minirib in self.cell.miniribs:
+            y = minirib.yvalue
+            if minirib.split_panel and 0 < y < 1 and any(plot.get_minirib_lines(minirib)):
+                seams[y] = max(seams.get(y, Length.zero()), minirib.seam_allowance)
+        if not seams:
+            return []
+
+        panel = plot.panel
+        parent = plot.flattened_panel
+        assert parent is not None
+        cut_types = self.config.get_cut_types()
+        boundaries = [(0., self.cell.rib1.seam_allowance), *sorted(seams.items()),
+                      (1., self.cell.rib2.seam_allowance)]
+        pieces = []
+        for index, ((left, left_allowance), (right, right_allowance)) in enumerate(
+            zip(boundaries, boundaries[1:]), start=1,
+        ):
+            span = (left, right)
+            allowances = (left_allowance, right_allowance)
+            piece = panel.get_flattened_span(self.cell, parent, span, allowances, self.config.midribs, cut_types)
+            geometry = self._with_allowance(piece.flattened_cell, allowances)
+            piece_plot = self.PanelPlot(panel, self.cell, geometry, config=self.config)
+            piece_plot.flattened_panel = piece
+            piece_plot.span = span
+            piece_plot.name = f"{panel.name}-{index}"
+            pieces.append(piece_plot)
+        return pieces
+
     def get_flattened_cell(self) -> FlattenedCellWithAllowance:
         flattened_cell = self.cell.get_flattened_cell(self.config.midribs)
+        return self._with_allowance(
+            flattened_cell, (self.cell.rib1.seam_allowance, self.cell.rib2.seam_allowance),
+        )
 
+    @staticmethod
+    def _with_allowance(
+        flattened_cell: FlattenedCell, allowances: tuple[Length, Length],
+    ) -> FlattenedCellWithAllowance:
         left_bal, right_bal = flattened_cell.ballooned
 
-        allowance_left = self.cell.rib1.seam_allowance.si
-        allowance_right = self.cell.rib2.seam_allowance.si
+        allowance_left, allowance_right = (allowance.si for allowance in allowances)
 
         outer_left = left_bal.offset(-allowance_left)
         outer_right = right_bal.offset(allowance_right)
@@ -561,15 +625,15 @@ class CellPlotMaker:
             panels = self.cell.panels
 
         for panel in panels:
-            plot = self.panel_plots[panel]
-            panel_marks = None
-            if extra_marks is not None and panel in extra_marks:
-                panel_marks = extra_marks[panel]
-            
-            dwg = plot.flatten(extra_marks=panel_marks)
-            cell_panels.append(dwg)
-            self.consumption += plot.get_material_usage()
-        
+            parent = self.panel_plots[panel].flattened_panel
+            assert parent is not None
+            panel_marks = extra_marks.get(panel) if extra_marks else None
+            plots = self.split_panel_plots.get(panel, [self.panel_plots[panel]])
+            for plot in plots:
+                marks = plot.project_span_marks(parent, panel_marks) if panel_marks and plot.span != (0., 1.) else panel_marks
+                cell_panels.append(plot.flatten(extra_marks=marks))
+                self.consumption += plot.get_material_usage()
+
         return cell_panels
 
     def get_panels_lower(
@@ -631,12 +695,25 @@ class CellPlotMaker:
     
 
     def get_miniribs(self) -> list[drawing.Part]:
+        self.consumption_mribs = MaterialUsage()
         miniribs = self.cell.miniribs[:]
         miniribs.sort(key=lambda d: d.name)
         mribs: list[drawing.Part] = []
         for mrib in miniribs[::-1]:
             mrib_plot = self.MiniRibPlot(mrib, self.cell, self.config)
-            mribs.append(mrib_plot.flatten())
+            upper_length = lower_length = 0.
+            for panel, parent_plot in self.panel_plots.items():
+                # At a split boundary the first match counts the seam on the inboard piece.
+                panel_plot = next(
+                    (plot for plot in self.split_panel_plots.get(panel, []) if plot.span[0] <= mrib.yvalue <= plot.span[1]),
+                    parent_plot,
+                )
+                upper, lower = panel_plot.get_minirib_lines(mrib)
+                if upper is not None:
+                    upper_length += upper.get_length()
+                if lower is not None:
+                    lower_length += lower.get_length()
+            mribs.append(mrib_plot.flatten(sewing_lengths=(upper_length, lower_length)))
             self.consumption_mribs += mrib_plot.get_material_usage()
         
         return mribs

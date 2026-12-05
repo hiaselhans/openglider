@@ -1,4 +1,5 @@
 import unittest
+from openglider.glider.parametric.table import GliderTables
 from openglider.glider.parametric.table.base.dto import DTO, CellTuple
 from openglider.vector.unit import Length, Percentage
 
@@ -21,6 +22,13 @@ class TestDTO(unittest.TestCase):
         self.assertEqual(result[3], ("c", "Percentage"))
         self.assertEqual(result[4], ("e (1)", "Percentage | Length"))
         self.assertEqual(result[5], ("e (2)", "Percentage | Length"))
+
+    def test_table_readme_describes_minirib_options(self) -> None:
+        readme = GliderTables.describe()
+        miniribs = readme.split("### miniribs\n", 1)[1].split("\n### ", 1)[0]
+        self.assertIn("- MINIRIB8\n", miniribs)
+        self.assertIn("split_panel  (bool) - Use 1 to split panels or 0 to add a line mark.", miniribs)
+        self.assertIn("seam_allowance  (Length) - Allowance on the minirib", miniribs)
 
     def test_units(self) -> None:
         obj = DtoWithAllTypes(

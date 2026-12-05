@@ -26,6 +26,8 @@ class CutResult(BaseModel):
         )
 
     def get_inner_index(self, y: float) -> float:
+        if y == 1:
+            return self.inner_indices[-1]
         steps = len(self.inner_indices)-1
         i1 = math.floor(y * steps)
 

@@ -15,6 +15,7 @@ from openglider.glider.parametric.import_freecad import import_freecad
 from openglider.glider.parametric.export_ods import export_ods_project, get_split_tables
 from openglider.utils.dataclass import dataclass, Field
 import openglider.utils.table
+from openglider.vector.unit import Percentage
 
 logger = logging.getLogger(__name__)
 
@@ -128,6 +129,9 @@ class GliderProject:
 
         table["A13"] = "Trailing edge Length"
         table["B13"] = f"{self.glider_3d.trailing_edge_length:.03f}"
+
+        table["A14"] = "Leading edge Length"
+        table["B14"] = f"{self.glider_3d.get_spanwise_length(Percentage(0)):.03f}"
 
         return table
 

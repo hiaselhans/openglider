@@ -339,6 +339,16 @@ class PlotMaker:
 
         return merged_marks
 
+    def _get_panel_rows(
+        self, plotmaker: DefaultCellPlotMaker, marks: dict[Panel, PanelMarkLayers] | None, *, lower: bool,
+    ) -> list[drawing.Layout]:
+        return [
+            drawing.Layout.stack_row(
+                plotmaker.get_panels([panel], extra_marks=marks), self.config.patterns_align_dist_x,
+            )
+            for panel in plotmaker.cell.panels if panel.is_lower() == lower
+        ]
+
     def get_panels_for_cell(
         self,
         cell_no: int,
@@ -349,30 +359,17 @@ class PlotMaker:
         merged_marks = self._get_cell_panel_marks(cell_no, extra_marks=extra_marks)
         panel_marks = merged_marks if merged_marks else None
 
-        lower = pm.get_panels_lower(extra_marks=panel_marks)
-        upper = pm.get_panels_upper(extra_marks=panel_marks)
-        layout_lower = drawing.Layout.stack_column(
-            [drawing.Layout([part]) for part in lower],
-            self.config.patterns_align_dist_y,
-        )
-        layout_upper = drawing.Layout.stack_column(
-            [drawing.Layout([part]) for part in upper],
-            self.config.patterns_align_dist_y,
-        )
+        lower = self._get_panel_rows(pm, panel_marks, lower=True)
+        upper = self._get_panel_rows(pm, panel_marks, lower=False)
 
         if self.config.layout_seperate_panels:
+            layout_lower = drawing.Layout.stack_column(lower, self.config.patterns_align_dist_y)
             layout_lower = layout_lower.rotate(180, radians=False, center=None)
+            layout_upper = drawing.Layout.stack_column(upper, self.config.patterns_align_dist_y)
             return drawing.Layout.stack_row([layout_lower, layout_upper], 2 * self.config.patterns_align_dist_x)
 
         return drawing.Layout.stack_column(
-            [
-                drawing.Layout.stack_row(
-                    [drawing.Layout([part]) for part in row],
-                    self.config.patterns_align_dist_x,
-                )
-                for row in [upper, lower]
-                if row
-            ],
+            [drawing.Layout.stack_row(row, self.config.patterns_align_dist_x) for row in (upper, lower) if row],
             self.config.patterns_align_dist_y,
             center_x=False,
         )
@@ -392,11 +389,11 @@ class PlotMaker:
                 extra_marks=extra_marks[cell_no] if extra_marks is not None and cell_no < len(extra_marks) else None,
             )
 
-            _extra_marks = merged_marks if merged_marks else None
-            lower = pm.get_panels_lower(extra_marks=_extra_marks)
-            upper = pm.get_panels_upper(extra_marks=_extra_marks)
-            panels_lower.append(drawing.Layout.stack_column([drawing.Layout([part]) for part in lower], self.config.patterns_align_dist_y))
-            panels_upper.append(drawing.Layout.stack_column([drawing.Layout([part]) for part in upper], self.config.patterns_align_dist_y))
+            panel_marks = merged_marks or None
+            lower = self._get_panel_rows(pm, panel_marks, lower=True)
+            upper = self._get_panel_rows(pm, panel_marks, lower=False)
+            panels_lower.append(drawing.Layout.stack_column(lower, self.config.patterns_align_dist_y))
+            panels_upper.append(drawing.Layout.stack_column(upper, self.config.patterns_align_dist_y))
 
             panel_weight = pm.consumption
             if cell_no > 0 or not self.glider_3d.has_center_cell:

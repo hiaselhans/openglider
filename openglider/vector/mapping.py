@@ -48,20 +48,24 @@ class Quad:
         c = self.a[1]*self.b[0] - self.a[0]*self.b[1] + self.b[1]*point[0] - self.a[1]*point[1]
         
         if abs(a) < 1e-10:
-            m = -c/b
+            candidates = [-c / b]
         else:
-            m = (-b + math.sqrt(b**2 - 4*a*c))/(2*a)
-        
-        divisor = self.a[1] + self.a[3]*m
-        divisor2 = self.b[1] + self.b[3]*m
+            discriminant = math.sqrt(b**2 - 4*a*c)
+            root = -0.5 * (b + math.copysign(discriminant, b))
+            candidates = [c / root, root / a] if root else [-b / (2*a)]
 
-        # pick the numerically more stable solution
-        if abs(divisor) < abs(divisor2):
-            l = (point[1] - self.b[0] - self.b[2]*m) / divisor2
-        else:
-            l = (point[0] - self.a[0] - self.a[2]*m) / divisor
-        
-        return l, m
+        coordinates = []
+        for m in candidates:
+            divisor = self.a[1] + self.a[3]*m
+            divisor2 = self.b[1] + self.b[3]*m
+            if abs(divisor) < abs(divisor2):
+                l = (point[1] - self.b[0] - self.b[2]*m) / divisor2
+            else:
+                l = (point[0] - self.a[0] - self.a[2]*m) / divisor
+            coordinates.append((l, m))
+
+        # Inverse bilinear interpolation can yield a second solution outside the quad.
+        return min(coordinates, key=lambda uv: sum(max(0., -v, v - 1.) for v in uv))
 
 
 class Mapping:
@@ -114,7 +118,10 @@ class Mapping:
     def get_iks(self, point: openglider.rs.vector.Vector2D) -> tuple[float, float]:
         for quads_row in self.quads:
             for quad in quads_row:
-                m, l = quad.to_local(point)
+                try:
+                    m, l = quad.to_local(point)
+                except (ValueError, ZeroDivisionError):
+                    continue
 
                 if abs(m) < d:
                     m = 0.

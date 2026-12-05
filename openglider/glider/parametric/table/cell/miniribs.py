@@ -1,8 +1,10 @@
-from openglider.glider.parametric.table.base.dto import DTO
-from openglider.glider.rib import MiniRib
+from pydantic import Field
 
 from openglider.glider.parametric.table.base import CellTable
-from openglider.vector.unit import Percentage, Length
+from openglider.glider.parametric.table.base.dto import DTO
+from openglider.glider.rib import MiniRib
+from openglider.vector.unit import Length, Percentage
+
 
 class MiniRibDTO(DTO):
     y_value: Percentage
@@ -22,8 +24,25 @@ class MiniRibWithHoles(MiniRibDTO):
 
         return result
 
+class MiniRibWithPanelOptions(MiniRibWithHoles):
+    split_panel: bool = Field(description="Use 1 to split panels or 0 to add a line mark.")
+    seam_allowance: Length = Field(
+        description=(
+            "Allowance on the minirib and on both new panel edges when splitting is enabled. "
+            "Enter a length such as 8mm."
+        ),
+    )
+
+    def get_object(self) -> MiniRib:
+        result = super().get_object()
+        result.split_panel = self.split_panel
+        result.seam_allowance = self.seam_allowance
+        return result
+
+
 class MiniRibTable(CellTable):
     dtos = {
         "MINIRIB": MiniRibDTO,
-        "MINIRIB6": MiniRibWithHoles
+        "MINIRIB6": MiniRibWithHoles,
+        "MINIRIB8": MiniRibWithPanelOptions,
     }
