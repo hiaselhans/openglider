@@ -403,7 +403,7 @@ class ShapePlot:
             abs(self.shapes[0].get_point(cell_no+1, 0)[0] - self.shapes[0].get_point(cell_no, 0)[0])
             for cell_no in cell_range
         )
-        return min_cell_width * 0.8 / len(str(max(cell_range)))
+        return min_cell_width * 1.6 / len(str(max(cell_range)))
 
     def draw_cell_names(self, left: bool=False) -> None:
         shapes = self._get_shapes()

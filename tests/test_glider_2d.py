@@ -3,6 +3,9 @@ import unittest
 import tempfile
 from tests.helpers import GliderTestCase
 from openglider import jsonify
+from openglider.gui.qt import QtGui, QtWidgets
+from openglider.gui.views_2d.canvas import RsLayoutGraphics
+from openglider.rs import drawing
 
 TEMPDIR =  tempfile.gettempdir()
 
@@ -42,6 +45,44 @@ class GliderTestCase2D(GliderTestCase):
     def test_set_area(self) -> None:
         self.parametric_glider.shape.set_area(10)
         self.assertAlmostEqual(self.parametric_glider.shape.area, 10)
+
+class TestShapePreviewText(unittest.TestCase):
+    def test_label_is_upright_and_scales_with_the_drawing(self) -> None:
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        part = drawing.Part()
+        part.add_text("text", drawing.Text("L", [0.2, 0.3], [0.8, 0.3], size=0.25, height=0.8, align=-1, valign=0))
+        graphics = RsLayoutGraphics(drawing.Layout([part]))
+
+        extents = []
+        for zoom in (100, 200):
+            image = QtGui.QImage(128, 128, QtGui.QImage.Format.Format_RGB32)
+            image.fill(QtGui.QColor("white"))
+            painter = QtGui.QPainter(image)
+            painter.translate(0, image.height())
+            painter.scale(zoom, -zoom)
+            graphics.paint(painter)
+            painter.end()
+
+            pixels = [
+                (x, y)
+                for y in range(image.height())
+                for x in range(image.width())
+                if image.pixelColor(x, y).red() < 200
+            ]
+            self.assertTrue(pixels)
+            top = min(y for _, y in pixels)
+            bottom = max(y for _, y in pixels)
+            # An upright L has its horizontal stroke at the bottom of the rendered glyph.
+            band_height = (bottom - top) // 4
+            self.assertGreater(
+                sum(y >= bottom - band_height for _, y in pixels),
+                sum(y <= top + band_height for _, y in pixels),
+            )
+            extents.append(bottom - top + 1)
+
+        self.assertAlmostEqual(extents[0], 20, delta=1)
+        self.assertAlmostEqual(extents[1], 2 * extents[0], delta=2)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

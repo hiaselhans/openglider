@@ -6,6 +6,7 @@ from typing import Any
 import pyqtgraph
 from pyqtgraph.GraphicsScene.mouseEvents import MouseDragEvent
 from openglider.gui.qt import QtCore, QtGui, QtWidgets
+from openglider.rs import drawing
 from openglider.gui.views_2d.elements import Image
 from openglider.utils.colors import Color
 
@@ -132,7 +133,7 @@ class _BaseLayoutGraphics(QtWidgets.QGraphicsObject):
     points: dict[str, list[QtCore.QPointF]]
     lines: dict[str, list[tuple[QtCore.QPointF, QtCore.QPointF]]]
     polygons: dict[str, list[list[QtCore.QPointF]]]
-    texts: list[tuple[str, QtCore.QPointF, float, str, float | None, str | None]]
+    texts: list[tuple[QtGui.QPainterPath, str]]
     shown_layers: list[str] | None = None
 
     bounding_box: QtCore.QRectF | None = None
@@ -222,32 +223,56 @@ class _BaseLayoutGraphics(QtWidgets.QGraphicsObject):
             for line in lines:
                 p.drawLine(line[0], line[1])
         
-        for text_value, anchor, angle_deg, color_code, font_size, font_family in self.texts:
-            if self.color:
-                setup_brush(self.color)
-            else:
-                setup_brush(color_code)
+        for outline, color_code in self.texts:
+            setup_brush(self.color or color_code)
+            p.fillPath(outline, p.brush())
 
-            font = p.font()
-            if font_size is not None:
-                font.setPointSizeF(max(1.0, font_size))
-            if font_family:
-                font.setFamily(font_family)
-            p.setFont(font)
-
-            p.save()
-            p.translate(anchor)
-            p.rotate(-angle_deg)
-            p.drawText(QtCore.QPointF(0.0, 0.0), text_value)
-            p.restore()
-
-
-                
     def boundingRect(self) -> QtCore.QRectF:
         return self.bounding_box or QtCore.QRectF(0,0,0,0)
 
 
 class RsLayoutGraphics(_BaseLayoutGraphics):
+    @staticmethod
+    def _text_outline(text: drawing.Text, style: drawing.LayerStyle) -> QtGui.QPainterPath:
+        dx = text.p2.x - text.p1.x
+        dy = text.p2.y - text.p1.y
+        length = math.hypot(dx, dy)
+        angle = math.atan2(dy, dx)
+        char_count = max(1, len(text.text))
+        size = style.font_size if style.font_size is not None else text.size
+        if size is None:
+            size = length / char_count if length else 1.
+        width = size * char_count
+        height = size * text.height
+
+        font = QtGui.QFont()
+        if style.font_family:
+            font.setFamily(style.font_family)
+        font.setPixelSize(100)
+        metrics = QtGui.QFontMetricsF(font)
+        advance = metrics.horizontalAdvance(text.text)
+        outline = QtGui.QPainterPath()
+        if advance <= 0 or height <= 0:
+            return outline
+        outline.addText(0., 0., font, text.text)
+        if outline.isEmpty():
+            return outline
+
+        align = (max(-1., min(1., text.align)) + 1.) / 2
+        offset = height * (text.valign - 0.5)
+        if text.valign >= 0.75:
+            offset -= height
+        elif text.valign > 0.25:
+            offset -= height / 2
+
+        transform = QtGui.QTransform()
+        transform.translate(text.p1.x + dx * align, text.p1.y + dy * align)
+        transform.rotateRadians(angle)
+        transform.translate(-width * align, offset)
+        # Qt glyphs use y-down coordinates. The drawing and ViewBox use y-up coordinates.
+        transform.scale(width / advance, -height / metrics.capHeight())
+        return transform.map(outline)
+
     def update(self) -> None:  # type: ignore
         self._reset_primitives()
 
@@ -287,41 +312,9 @@ class RsLayoutGraphics(_BaseLayoutGraphics):
                                 self.lines[color].append((p1, p2))
 
                 for text in layer.texts:
-                    dx = text.p2.x - text.p1.x
-                    dy = text.p2.y - text.p1.y
-                    length = math.hypot(dx, dy)
-                    direction_x, direction_y = (1.0, 0.0)
-                    if length > 0:
-                        direction_x, direction_y = (dx / length, dy / length)
-
-                    char_count = max(1, len(text.text))
-                    font_size = style.font_size
-                    if font_size is None:
-                        if text.size is not None:
-                            font_size = text.size
-                        else:
-                            font_size = length / char_count if length > 0 else 1.0
-
-                    text_width = font_size * char_count
-                    align = max(-1.0, min(1.0, text.align))
-                    base_factor = (align + 1.0) * 0.5
-                    base_x = text.p1.x + dx * base_factor
-                    base_y = text.p1.y + dy * base_factor
-                    horizontal_offset = -base_factor * text_width
-                    letter_height = text.height * font_size
-                    vertical_offset = letter_height * (text.valign - 0.5)
-                    normal_x, normal_y = (-direction_y, direction_x)
-                    anchor_x = base_x + direction_x * horizontal_offset + normal_x * vertical_offset
-                    anchor_y = base_y + direction_y * horizontal_offset + normal_y * vertical_offset
-                    angle_deg = math.degrees(math.atan2(dy, dx))
-
+                    outline = self._text_outline(text, style)
+                    if outline.isEmpty():
+                        continue
                     text_color = style.fill or style.stroke or "#000000"
-                    self.texts.append((
-                        text.text,
-                        QtCore.QPointF(anchor_x, anchor_y),
-                        angle_deg,
-                        self._normalize_color_code(text_color),
-                        font_size,
-                        style.font_family,
-                    ))
-
+                    self.texts.append((outline, self._normalize_color_code(text_color)))
+                    self.bounding_box = self.bounding_box.united(outline.boundingRect())
