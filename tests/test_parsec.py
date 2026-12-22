@@ -2,6 +2,7 @@ import math
 import unittest
 
 import numpy as np
+from scipy.interpolate import BSpline
 
 from openglider.airfoil import Profile2D
 from openglider.airfoil.generators.parsec import ParsecAirfoil, SurfaceParameters, SurfaceSide, _bspline_basis
@@ -14,15 +15,15 @@ class TestParsecAirfoil(unittest.TestCase):
             x_max=0.3,
             y_max=0.08,
             nose_radius=0.04,
-            front_percentage=0.3,
-            top_radius=0.1,
-            rear_factor=0.9
+            front_percentage=0.1,
+            curvature_radius=0.75,
+            rear_factor=0.1
         )
         self.parsec = ParsecAirfoil(
             upper=self.surface,
-            lower=SurfaceParameters(x_max=0.4, y_max=0.02, nose_radius=0.015, top_radius=0.1),
+            lower=SurfaceParameters(x_max=0.4, y_max=0.02, nose_radius=0.015, curvature_radius=0.75),
             trailing_edge_angle=0.2,
-            trailing_edge_factor=0.5
+            trailing_edge_factor=0.0
         )
 
     def test_control_points(self) -> None:
@@ -33,24 +34,24 @@ class TestParsecAirfoil(unittest.TestCase):
         np.testing.assert_allclose(front[0], [0, 0])
         np.testing.assert_allclose(front[1], [0, 0.04])
 
-        segment = np.array([0.2, 0.08]) - np.array([0.0, 0.04])
+        segment = front[3] - np.array([0.0, 0.04])
         midpoint = np.array([0.0, 0.04]) + segment * 0.5
         normal = np.array([-segment[1], segment[0]]) / np.linalg.norm(segment)
         np.testing.assert_allclose(
             front[2],
-            midpoint + normal * 0.3 * 0.08
+            midpoint + normal * 0.1 * 0.08
         )
-        np.testing.assert_allclose(front[3], [0.2, 0.08])
+        self.assertEqual(front[3, 1], 0.08)
         np.testing.assert_allclose(front[4], [0.3, 0.08])
 
         # rear curve
         np.testing.assert_allclose(rear[0], [0.3, 0.08])
-        np.testing.assert_allclose(rear[1], [0.4, 0.08])
-        rear_back = np.array([0.4, 0.08])
-        rear2 = np.array([0.8, math.tan(0.2) * 0.2 + 0.5 * 0.08])
+        self.assertEqual(rear[1, 1], 0.08)
+        rear_back = rear[1]
+        rear2 = np.array([0.8, math.tan(0.2) * 0.2])
         segment = rear2 - rear_back
         normal = np.array([-segment[1], segment[0]]) / np.linalg.norm(segment)
-        rear1 = rear_back + 0.5 * segment + normal * 0.9 * 0.08
+        rear1 = rear_back + 0.5 * segment + normal * 0.1 * 0.08
         np.testing.assert_allclose(rear[2], rear1)
         np.testing.assert_allclose(rear[3], rear2)
         np.testing.assert_allclose(rear[4], [1, 0])
@@ -60,7 +61,7 @@ class TestParsecAirfoil(unittest.TestCase):
         for angle in (-1.5, -0.5, 0., 0.5, 1.5):
             for percentage in (-1., 0., 0.5, 1.):
                 surface = SurfaceParameters(x_max=0.3, y_max=0.08, front_percentage=percentage)
-                front, rear = surface.control_points()
+                front, rear = surface.control_points(angle)
 
                 self.assertEqual(front[0][0], 0)
                 self.assertAlmostEqual(front[-1][0], 0.3)
@@ -69,18 +70,31 @@ class TestParsecAirfoil(unittest.TestCase):
                 self.assertEqual(rear[-1][0], 1)
                 self.assertTrue(np.all(np.diff(rear[:, 0]) >= -1e-12), rear)
 
-                polyline = surface.polyline()
+                polyline = surface.polyline(trailing_edge_angle=angle)
                 self.assertTrue(np.all(np.diff(polyline[:, 0]) >= -1e-12))
                 self.assertGreaterEqual(polyline[:, 0].min(), 0)
                 self.assertLessEqual(polyline[:, 0].max(), 1)
 
-    def test_rear_factors(self) -> None:
-        # 100%: no offset from the interpolation between maximum and trailing edge
-        surface = SurfaceParameters(x_max=0.3, y_max=0.09, rear_factor=1.)
-        _, rear = surface.control_points(trailing_edge_factor=1.)
+    def test_peak_curvature(self) -> None:
+        knots = [0., 0., 0., 0., 0.5, 1., 1., 1., 1.]
+        for surface in (self.surface, self.parsec.lower):
+            for radius in (0.01, 0.75, 2., 10.):
+                for factor in (0.1, -1., 1.):
+                    surface.curvature_radius = radius
+                    surface.rear_factor = factor
+                    front, rear = surface.control_points(0.2)
+                    for points, t in ((front, 1.), (rear, 0.)):
+                        curve = BSpline(knots, points, 3)
+                        np.testing.assert_allclose(curve(t), [surface.x_max, surface.y_max])
+                        dx, dy = curve(t, nu=1)
+                        self.assertGreater(dx, 0)
+                        self.assertAlmostEqual(dy, 0)
+                        self.assertAlmostEqual(curve(t, nu=2)[1] / dx**2, -1 / radius, places=8)
 
-        self.assertAlmostEqual(rear[2][1], 0.18)
-        self.assertAlmostEqual(rear[3][1], 0.09)
+    def test_invalid_radius(self) -> None:
+        for radius in (0., -1., math.inf, math.nan):
+            with self.assertRaises(ValueError):
+                SurfaceParameters(curvature_radius=radius).control_points()
 
     def test_matches_rust_bspline(self) -> None:
         curves = self.parsec.get_curves()
@@ -120,7 +134,7 @@ class TestParsecAirfoil(unittest.TestCase):
 
         self.assertAlmostEqual(float(self.parsec.upper_at([0.3])[0]), 0.08, 3)
         self.assertAlmostEqual(float(self.parsec.lower_at([0.4])[0]), -0.02, 3)
-        self.assertAlmostEqual(airfoil.thickness, 0.12, 2)
+        self.assertAlmostEqual(airfoil.thickness, 0.10, 2)
 
     def test_nose_resolution(self) -> None:
         nodes = np.array([list(p) for p in self.parsec.get_airfoil(60).curve.nodes])

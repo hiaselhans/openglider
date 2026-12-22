@@ -131,14 +131,16 @@ class PlotWizzard(Wizard):
 
     def changed_type(self) -> None:
         type_str = self.select_type.currentText()
-        self.select_element.clear()
-
         glider_3d = self.project.get_glider_3d()
+        with QtCore.QSignalBlocker(self.select_element):
+            self.select_element.clear()
+            if type_str == "Ribs":
+                self.select_element.addItems([f"Rib {i+1}" for i in range(len(glider_3d.ribs))])
+            elif type_str in ("Panels", "Diagonals", "Miniribs"):
+                self.select_element.addItems([f"Cell {i+1}" for i in range(len(glider_3d.cells))])
 
-        if type_str == "Ribs":
-            self.select_element.addItems([f"Rib {i+1}" for i in range(len(glider_3d.ribs))])
-        elif type_str in ("Panels", "Diagonals", "Miniribs"):
-            self.select_element.addItems([f"Cell {i+1}" for i in range(len(glider_3d.cells))])
+        if self.select_element.currentIndex() >= 0:
+            self.changed_element()
 
     def changed_element(self) -> None:
         config = self.plotmaker.config

@@ -77,7 +77,7 @@ class DTO(BaseModel, Generic[ReturnType], abc.ABC):
             return " | ".join(names)
         elif typing.get_origin(type_) == typing.Literal:
             args = [
-                f"'{x}'" if isinstance(x, str) else x
+                repr(x)
                 for x in
                 typing.get_args(type_)
             ]

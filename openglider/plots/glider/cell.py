@@ -554,7 +554,11 @@ class CellPlotMaker:
         seams: dict[float, Length] = {}
         for minirib in self.cell.miniribs:
             y = minirib.yvalue
-            if minirib.split_panel and 0 < y < 1 and any(plot.get_minirib_lines(minirib)):
+            mode = minirib.split_panel
+            if not mode or not 0 < y < 1:
+                continue
+            upper, lower = plot.get_minirib_lines(minirib)
+            if (mode in (True, "upper") and upper is not None) or (mode in (True, "lower") and lower is not None):
                 seams[y] = max(seams.get(y, Length.zero()), minirib.seam_allowance)
         if not seams:
             return []

@@ -34,7 +34,7 @@ SURFACE_PARAMETERS = [
     ParameterSpec("y_max", "y max", -0.05, 0.4, 0.005),
     ParameterSpec("nose_radius", "Nose radius", 0.001, 0.3, 0.002),
     ParameterSpec("front_percentage", "Front percentage [% of y max]", -1, 1, 5, 1, 100),
-    ParameterSpec("top_radius", "Top radius", 0.005, 0.5, 0.01),
+    ParameterSpec("curvature_radius", "Peak curvature radius [chord]", 0.01, 10.0, 0.05),
     ParameterSpec("rear_factor", "Rear 1 percentage [% of y max]", -1, 1, 5, 1, 100),
 ]
 

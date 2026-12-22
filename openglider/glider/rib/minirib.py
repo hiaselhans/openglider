@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 import openglider.rs
 import logging
 from openglider.airfoil import Profile2D, get_x_value
@@ -32,7 +32,7 @@ class MiniRib:
     hole_border_side : Length | Percentage = Length("2cm")
     hole_border_panel: Length | Percentage = Length("2cm")
     hole_curve_factor: float = 0.5
-    split_panel: bool = False
+    split_panel: Literal["upper", "lower", False, True] = False
 
 
     class Config:

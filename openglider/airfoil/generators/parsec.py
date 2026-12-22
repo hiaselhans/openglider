@@ -9,24 +9,10 @@ frame, so a positive y_max means below the chord.
 Each surface consists of two curves: the front curve covers x = 0 ... x_max,
 the rear curve x = x_max ... 1 (x is monotonic along both of them).
 
-Front curve (with a = (x_max - top_radius, y_max), the point in front of the maximum):
-
-    (0, 0)
-    (0, nose_radius)
-    midpoint((0, nose_radius), a) + normal((0, nose_radius) -> a) * front_percentage * y_max
-    a
-    (x_max, y_max)
-
-Rear curve (with b = (x_max + top_radius, y_max), the point behind the maximum):
-
-    (x_max, y_max)
-    b
-    rear1: x at 1/3 between b and the trailing edge,
-            y is interpolated between b and the trailing edge and offset by `rear_factor * y_max`
-        rear2: built from the midpoint between rear1 and the trailing edge,
-            vector (rear1 -> trailing edge) is rotated by trailing_edge_angle,
-            then offset perpendicular by trailing_edge_factor * y_max
-    (1, 0)  (closed trailing edge)
+At the maximum, each horizontal handle is sized independently to give the
+same geometric radius of curvature. The next control point on either side
+is offset from the midpoint between the handle and the nose or rear anchor.
+Offsets are limited when necessary to maintain the radius and x ordering.
 
 All angles are in radians, factors and percentages are given as fractions (1 = 100%).
 """
@@ -104,8 +90,8 @@ class SurfaceParameters:
     "height of the second control point (above the nose)"
     front_percentage: float = 0.
     "offset of the third control point as percentage of |y_max|"
-    top_radius: float = 0.1
-    "distance of the control points next to the maximum"
+    curvature_radius: float = 0.75
+    "radius of curvature at the maximum in chord lengths"
     rear_factor: float = 0.
     "offset of rear1 as percentage of |y_max|"
 
@@ -126,54 +112,49 @@ class SurfaceParameters:
         y_max = self.y_max
         profile_height = abs(y_max)
 
-        # front
-        front_radius = min(self.top_radius, x_max)
-        front_top = np.array([x_max - front_radius, y_max])
+        radius = self.curvature_radius
+        if not math.isfinite(radius) or radius <= 0 or not 0 < x_max < 1:
+            raise ValueError("Expected a positive finite curvature radius and an interior maximum")
 
-        def rotate(point: FloatArray, angle: float) -> FloatArray:
-            cos, sin = math.cos(angle), math.sin(angle)
-            return np.array([point[0] * cos - point[1] * sin, point[0] * sin + point[1] * cos])
+        def controls(anchor_x: float, anchor_y: float, factor: float) -> list[list[float]]:
+            # Work outwards from the peak on both sides. For our clamped cubic
+            # knots, |x'| = 6h and y'' = -12 drop at the join, so R = 3h²/drop.
+            direction = 1 if anchor_x > x_max else -1
+            span = abs(anchor_x - x_max)
+            dy = anchor_y - y_max
+            offset = factor * profile_height
 
-        nose_top = np.array([0., self.nose_radius])
-        segment = front_top - nose_top
-        midpoint = nose_top + segment * 0.5
-        segment_length = max(np.linalg.norm(segment), _EPS)
-        normal = rotate(segment / segment_length, math.pi / 2)
-        p2 = midpoint + normal * self.front_percentage * profile_height
-        # the front curve covers exactly x = 0 ... x_max (x is monotonic along the curve)
-        p2[0] = min(max(p2[0], 0.), front_top[0])
+            def residual(h: float) -> float:
+                dx = span - h
+                drop = -0.5 * dy - offset * dx / max(math.hypot(dx, dy), _EPS)
+                return 3 * h * h / radius - drop
 
-        front = np.array([
-            [0, 0],
-            [0, self.nose_radius],
-            p2,
-            front_top,
-            [x_max, y_max]
-        ], dtype=float)
+            # Bound the handle away from zero and leave room for the midpoint.
+            # If the offset is infeasible, project its height onto the radius constraint.
+            low, high = 0.02 * span, 0.95 * span
+            if residual(low) >= 0:
+                h = low
+            elif residual(high) <= 0:
+                h = high
+            else:
+                h = scipy.optimize.brentq(residual, low, high)
 
-        # rear: construct rear2 first, then rear1 between back and rear2
-        rear_radius = min(self.top_radius, 1 - x_max)
-        x_start = x_max + rear_radius
-        rear_back = np.array([x_start, y_max])
+            dx = span - h
+            shift = 0.5 * dx - offset * dy / max(math.hypot(dx, dy), _EPS)
+            handle_x = x_max + direction * h
+            middle_x = handle_x + direction * min(max(shift, 0.), dx)
+            return [
+                [x_max, y_max],
+                [handle_x, y_max],
+                [middle_x, y_max - 3 * h * h / radius],
+                [anchor_x, anchor_y]
+            ]
 
-        rear2_x = min(max(_REAR2_X, x_start + _EPS), 1. - _EPS)
-        rear2_y = math.tan(trailing_edge_angle) * (1. - rear2_x)
-        rear2 = np.array([rear2_x, rear2_y + trailing_edge_factor * profile_height])
-
-        rear_segment = rear2 - rear_back
-        rear_segment_length = max(np.linalg.norm(rear_segment), _EPS)
-        rear_normal = rotate(rear_segment / rear_segment_length, math.pi / 2)
-        rear1 = rear_back + 0.5 * rear_segment + rear_normal * self.rear_factor * profile_height
-
-        rear = np.array([
-            [x_max, y_max],
-            [x_start, y_max],
-            rear1,
-            rear2,
-            [1, 0]
-        ], dtype=float)
-
-        return front, rear
+        front = controls(0., self.nose_radius, self.front_percentage)
+        rear_x = max(_REAR2_X, (1 + x_max) / 2)
+        rear_y = math.tan(trailing_edge_angle) * (1 - rear_x) + trailing_edge_factor * profile_height
+        rear = controls(rear_x, rear_y, self.rear_factor)
+        return np.array([[0., 0.], *reversed(front)]), np.array([*rear, [1., 0.]])
 
     def polyline(self, num: int=_NUM_SAMPLES, trailing_edge_angle: float=0., trailing_edge_factor: float=0.) -> FloatArray:
         """densely sampled surface from the nose to the trailing edge (y positive)"""
@@ -228,7 +209,7 @@ class SurfaceSide(Enum):
 class ParsecAirfoil:
     upper: SurfaceParameters = field(default_factory=lambda: SurfaceParameters())
     lower: SurfaceParameters = field(default_factory=lambda: SurfaceParameters(
-        x_max=0.35, y_max=0.03, nose_radius=0.02, top_radius=0.12
+        x_max=0.35, y_max=0.03, nose_radius=0.02, curvature_radius=2.0
     ))
     trailing_edge_angle: float = 0.2
     trailing_edge_factor: float = 0.
@@ -410,11 +391,11 @@ class ParsecAirfoil:
 
         guess = np.array([
             x_max, y_max, 0.5 * y_max,
-            0., 0.1,
+            0., 0.75,
             0., angle, 0.
         ])
-        lower = [0.05, 0.001, 0.001, -1., 0.005, -1., -1.4, -1.]
-        upper = [0.8, 0.4, 0.3, 1., 0.5, 1., 1.4, 1.]
+        lower = [0.05, 0.001, 0.001, -1., 0.01, -1., -1.4, -1.]
+        upper = [0.8, 0.4, 0.3, 1., 10., 1., 1.4, 1.]
 
         def residual(p: FloatArray) -> FloatArray:
             surface = SurfaceParameters.from_list(p[:-2])

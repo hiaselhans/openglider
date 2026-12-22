@@ -1,4 +1,6 @@
-from pydantic import Field
+from typing import Literal, Any
+
+from pydantic import Field, field_validator
 
 from openglider.glider.parametric.table.base import CellTable
 from openglider.glider.parametric.table.base.dto import DTO
@@ -25,7 +27,9 @@ class MiniRibWithHoles(MiniRibDTO):
         return result
 
 class MiniRibWithPanelOptions(MiniRibWithHoles):
-    split_panel: bool = Field(description="Use 1 to split panels or 0 to add a line mark.")
+    split_panel: Literal["upper", "lower", False, True] = Field(
+        description="Use upper or lower to split one surface, 1 to split both, or 0 for line marks."
+    )
     seam_allowance: Length = Field(
         description=(
             "Allowance on the minirib and on both new panel edges when splitting is enabled. "

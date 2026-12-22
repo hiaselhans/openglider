@@ -27,7 +27,7 @@ class TestDTO(unittest.TestCase):
         readme = GliderTables.describe()
         miniribs = readme.split("### miniribs\n", 1)[1].split("\n### ", 1)[0]
         self.assertIn("- MINIRIB8\n", miniribs)
-        self.assertIn("split_panel  (bool) - Use 1 to split panels or 0 to add a line mark.", miniribs)
+        self.assertIn("split_panel  ('upper' | 'lower' | False | True) - Use upper or lower to split one surface", miniribs)
         self.assertIn("seam_allowance  (Length) - Allowance on the minirib", miniribs)
 
     def test_units(self) -> None:

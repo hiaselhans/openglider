@@ -205,19 +205,22 @@ class PlotMaker:
         return float(mapped[0]), float(mapped[1])
 
     @cached_function("glider_3d")
-    def _get_texture_panel_marks(self) -> list[dict[Panel, PanelMarkLayers]]:
+    def _get_texture_vectors(self) -> list[openglider.rs.vector.PolyLine2D]:
         texture_obj = self.glider_3d.texture
-        result: list[dict[Panel, PanelMarkLayers]] = [dict() for _ in self.glider_3d.cells]
+        if texture_obj is None:
+            return []
+
+        left, right, bottom, top = texture_obj.uv_map._get_texture_bbox()
+        return texture_obj.texture.get_vectors(((left, bottom), (right, top)))
+
+    @cached_function("glider_3d")
+    def _get_texture_panel_marks(self, cell_no: int) -> dict[Panel, PanelMarkLayers]:
+        result: dict[Panel, PanelMarkLayers] = {}
+        texture_obj = self.glider_3d.texture
         if texture_obj is None:
             return result
 
-        texture_bbox = texture_obj.uv_map._get_texture_bbox()
-        texture_vectors = texture_obj.texture.get_vectors(
-            (
-                (texture_bbox[0], texture_bbox[2]),
-                (texture_bbox[1], texture_bbox[3]),
-            )
-        )
+        texture_vectors = self._get_texture_vectors()
         if not texture_vectors:
             return result
 
@@ -250,70 +253,70 @@ class PlotMaker:
 
             return back, y
 
-        for cell_no, cell in enumerate(self.glider_3d.cells):
-            pm = self._get_cellplotmaker(cell)
-            for panel in cell.panels:
-                panel_poly = uv_map.get_panel_polygon(cell_no, panel)
-                if len(panel_poly) != 4:
-                    continue
+        cell = self.glider_3d.cells[cell_no]
+        pm = self._get_cellplotmaker(cell)
+        for panel in cell.panels:
+            panel_poly = uv_map.get_panel_polygon(cell_no, panel)
+            if len(panel_poly) != 4:
+                continue
 
-                mirror_panel_marks = (not self.glider_3d.has_center_cell) or cell_no > 0
+            mirror_panel_marks = (not self.glider_3d.has_center_cell) or cell_no > 0
 
-                def project_texture_marks(
-                    source_panel_poly: openglider.rs.vector.PolyLine2D,
-                    source_texture_vectors: list[openglider.rs.vector.PolyLine2D],
-                ) -> list[openglider.rs.vector.PolyLine2D]:
-                    src_quad = Quad(*source_panel_poly.nodes)
-                    dst_quad = Quad(
-                        openglider.rs.vector.Vector2D([float(panel.cut_back.x_left), 0.0]),
-                        openglider.rs.vector.Vector2D([float(panel.cut_back.x_right), 1.0]),
-                        openglider.rs.vector.Vector2D([float(panel.cut_front.x_right), 1.0]),
-                        openglider.rs.vector.Vector2D([float(panel.cut_front.x_left), 0.0]),
-                    )
+            def project_texture_marks(
+                source_panel_poly: openglider.rs.vector.PolyLine2D,
+                source_texture_vectors: list[openglider.rs.vector.PolyLine2D],
+            ) -> list[openglider.rs.vector.PolyLine2D]:
+                src_quad = Quad(*source_panel_poly.nodes)
+                dst_quad = Quad(
+                    openglider.rs.vector.Vector2D([float(panel.cut_back.x_left), 0.0]),
+                    openglider.rs.vector.Vector2D([float(panel.cut_back.x_right), 1.0]),
+                    openglider.rs.vector.Vector2D([float(panel.cut_front.x_right), 1.0]),
+                    openglider.rs.vector.Vector2D([float(panel.cut_front.x_left), 0.0]),
+                )
 
-                    projected_lines: list[openglider.rs.vector.PolyLine2D] = []
-                    for texture_line in source_texture_vectors:
-                        clipped_segments = texture_line.clip(source_panel_poly)
-                        if not clipped_segments:
+                projected_lines: list[openglider.rs.vector.PolyLine2D] = []
+                for texture_line in source_texture_vectors:
+                    clipped_segments = texture_line.clip(source_panel_poly)
+                    if not clipped_segments:
+                        continue
+
+                    for clipped in clipped_segments:
+                        mapped_points: list[tuple[float, float]] = []
+                        for p in clipped:
+                            mapped = self._map_point_from_quad((float(p[0]), float(p[1])), src_quad, dst_quad)
+                            if mapped is not None:
+                                mapped_points.append(mapped)
+
+                        if len(mapped_points) < 2:
                             continue
 
-                        for clipped in clipped_segments:
-                            mapped_points: list[tuple[float, float]] = []
-                            for p in clipped:
-                                mapped = self._map_point_from_quad((float(p[0]), float(p[1])), src_quad, dst_quad)
-                                if mapped is not None:
-                                    mapped_points.append(mapped)
+                        mapped_points[0] = snap_to_panel_boundary(mapped_points[0], panel)
+                        mapped_points[-1] = snap_to_panel_boundary(mapped_points[-1], panel)
 
-                            if len(mapped_points) < 2:
-                                continue
+                        projected = pm.panel_plots[panel].get_curve(openglider.rs.vector.PolyLine2D(mapped_points))
+                        if projected is not None and len(projected) >= 2:
+                            projected_lines.append(projected)
 
-                            mapped_points[0] = snap_to_panel_boundary(mapped_points[0], panel)
-                            mapped_points[-1] = snap_to_panel_boundary(mapped_points[-1], panel)
+                return projected_lines
 
-                            projected = pm.panel_plots[panel].get_curve(openglider.rs.vector.PolyLine2D(mapped_points))
-                            if projected is not None and len(projected) >= 2:
-                                projected_lines.append(projected)
+            panel_layers: PanelMarkLayers = {}
+            projected_lines = project_texture_marks(
+                panel_poly,
+                texture_vectors,
+            )
+            if projected_lines:
+                panel_layers["texture_right"] = projected_lines
 
-                    return projected_lines
-
-                panel_layers: PanelMarkLayers = {}
-                projected_lines = project_texture_marks(
-                    panel_poly,
+            if mirror_panel_marks:
+                mirrored_lines = project_texture_marks(
+                    panel_poly.mirror(),
                     texture_vectors,
                 )
-                if projected_lines:
-                    panel_layers["texture_right"] = projected_lines
+                if mirrored_lines:
+                    panel_layers["texture_left"] = mirrored_lines
 
-                if mirror_panel_marks:
-                    mirrored_lines = project_texture_marks(
-                        panel_poly.mirror(),
-                        texture_vectors,
-                    )
-                    if mirrored_lines:
-                        panel_layers["texture_left"] = mirrored_lines
-
-                if panel_layers:
-                    result[cell_no][panel] = panel_layers
+            if panel_layers:
+                result[panel] = panel_layers
 
         return result
 
@@ -322,14 +325,10 @@ class PlotMaker:
         cell_no: int,
         extra_marks: PanelMarks | None = None,
     ) -> dict[Panel, PanelMarkLayers]:
-        merged_marks: dict[Panel, PanelMarkLayers] = {}
-        texture_marks = self._get_texture_panel_marks()
-
-        if cell_no < len(texture_marks) and texture_marks[cell_no]:
-            merged_marks.update({
-                panel: {layer_name: marks[:] for layer_name, marks in panel_layers.items()}
-                for panel, panel_layers in texture_marks[cell_no].items()
-            })
+        merged_marks = {
+            panel: {layer_name: marks[:] for layer_name, marks in panel_layers.items()}
+            for panel, panel_layers in self._get_texture_panel_marks(cell_no).items()
+        }
 
         if extra_marks:
             for panel, marks in extra_marks.items():

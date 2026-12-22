@@ -476,7 +476,7 @@
   4: trailing_edge_cut  (Length)
   5: material_code  (str)
   6: hole_num  (int)
-  7: split_panel  (bool) - Use 1 to split panels or 0 to add a line mark.
+  7: split_panel  ('upper' | 'lower' | False | True) - Use upper or lower to split one surface, 1 to split both, or 0 for line marks.
   8: seam_allowance  (Length) - Allowance on the minirib and on both new panel edges when splitting is enabled. Enter a length such as 8mm.
 
 

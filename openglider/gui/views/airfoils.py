@@ -48,7 +48,7 @@ _PARSEC_PARAMETERS = [
     ("y_max", "y max", -0.05, 0.4, 0.005, 3, 1.0),
     ("nose_radius", "Nose radius", 0.001, 0.3, 0.002, 3, 1.0),
     ("front_percentage", "Front percentage [% of y max]", -1, 1, 5.0, 1, 100.0),
-    ("top_radius", "Top radius", 0.005, 0.5, 0.01, 3, 1.0),
+    ("curvature_radius", "Peak curvature radius [chord]", 0.01, 10.0, 0.05, 3, 1.0),
     ("rear_factor", "Rear 1 percentage [% of y max]", -100, 100, 5.0, 1, 100.0),
 ]
 

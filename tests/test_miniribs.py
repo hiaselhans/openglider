@@ -152,6 +152,32 @@ class TestMiniribs(GliderTestCase):
             self.assertGreater(length, 0.)
             self.assertAlmostEqual(edge.get_length(), length)
 
+    def test_independent_upper_and_lower_panel_splits(self) -> None:
+        cell = self.glider.cells[0]
+        cell.miniribs = [
+            MiniRibTable().get_element(
+                0, "MINIRIB8", [y, 0.65, 1., "20mm", "test-cloth", 0, mode, "8mm"],
+                resolvers=[Parser()],
+            )
+            for y, mode in ((0.25, "upper"), (0.75, "lower"))
+        ]
+        plotmaker = CellPlotMaker(cell)
+        for minirib in cell.miniribs:
+            split_positions = [
+                panel for panel, pieces in plotmaker.split_panel_plots.items()
+                if any(piece.span[1] == minirib.yvalue for piece in pieces)
+            ]
+            self.assertTrue(split_positions)
+            self.assertTrue(all(panel.is_lower() == (minirib.split_panel == "lower") for panel in split_positions))
+
+            # Each minirib still has attachment marks on both surfaces.
+            for side in (0, 1):
+                self.assertTrue(any(
+                    piece.get_minirib_lines(minirib)[side] is not None
+                    for panel, parent in plotmaker.panel_plots.items()
+                    for piece in plotmaker.split_panel_plots.get(panel, [parent])
+                ))
+
     def test_multiple_miniribs_use_their_own_profiles(self) -> None:
         cell = self.glider.cells[0]
         front = 0.7
